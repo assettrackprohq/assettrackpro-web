@@ -2129,6 +2129,11 @@ function rcDedupePv(pv){
     .sort((x,y)=>y.count-x.count||String(x.barcode).localeCompare(String(y.barcode),'en',{numeric:true}));
   return {pv:[...best.values()], dups};
 }
+/* A location mapping can be an exact project location, OR a site-level rule:
+     '*'               the FAR location is a whole site — any capture location in the project belongs to it
+     'prefix:A|B'      captures whose location starts with A or B belong to it (e.g. 'IKY_|IKOYI OFFICE')   */
+function rcIsRule(v){return v==='*'||(typeof v==='string'&&v.indexOf('prefix:')===0);}
+function rcMapLabel(locMap,raw){const v=locMap&&locMap[rcNorm(raw)];return (!v||rcIsRule(v))?String(raw==null?'':raw).trim():v;}
 const RC_LEVELS={'L2-serial':'Serial / reg no','L2-chassis':'Chassis no','L2-engine':'Engine no','L3':'Name + location','L3N':'Name (exact)','L4':'Fuzzy name','L4T':'Name tokens','L4N':'Fuzzy name — using Notes','L4TN':'Name tokens — using Notes','L5':'Type (same product type)','X-serial':'Other location · serial','X-chassis':'Other location · chassis','X-engine':'Other location · engine','X-name':'Other location · name','X-L4':'Other location · similar name','X-L4N':'Other location · similar name (Notes)','X-L4T':'Other location · name tokens','X-L4TN':'Other location · name tokens (Notes)','X-L5':'Other location · same type'};
 
 function rcEngine(inp){
@@ -2136,11 +2141,20 @@ function rcEngine(inp){
   const prio=st.nbv_priority||'high', thr=(st.fuzzy_threshold>0?st.fuzzy_threshold:85)/100;
   const junk=new Set((st.junk||[]).map(rcNorm));
   const act=k=>(st[k]==='accept'?'matched':'review');
-  const locKey=raw=>{ const k=rcNorm(raw); if(!k) return ''; const m=locMap[k]; return rcNorm(m||raw); };
+  const locKey=raw=>{ const k=rcNorm(raw); if(!k) return ''; const m=locMap[k]; return rcIsRule(m)?k:rcNorm(m||raw); };
+  // site-level rules: assign each capture location to the FAR site it belongs to
+  const prefRules=[],exactTargets=new Set(); let anyKey=null;
+  Object.keys(locMap).forEach(k=>{const v=locMap[k];
+    if(v==='*') anyKey=anyKey||k;
+    else if(rcIsRule(v)){ const vals=v.slice(7).split('|').map(x=>rcNorm(x)).filter(Boolean); if(vals.length) prefRules.push({k,vals}); }
+    else exactTargets.add(rcNorm(v)); });
+  const siteOfPv=raw=>{ const n=rcNorm(raw); if(!n) return '';
+    let best=null,bl=-1; prefRules.forEach(r=>r.vals.forEach(p=>{ if((n===p||n.indexOf(p+' ')===0)&&p.length>bl){best=r.k;bl=p.length;} }));
+    if(best) return best; if(anyKey&&!exactTargets.has(n)) return anyKey; return n; };
 
   const farP=far.map(r=>({r, fam:rcNorm(String(r.category||'').split(/[-\/]/)[0]), head:(rcNorm(r.description).split(' ').pop()||''), lk:locKey(r.location), dk:rcNorm(r.description), tok:rcTokens(r.description), fsort:rcTokens(r.description).slice().sort().join(' '),
     ids:{serial:rcIdNorm(r.serial,junk), chassis:rcIdNorm(r.chassis,junk), engine:rcIdNorm(r.engine,junk)}}));
-  const pvP=pv.map(a=>({a, cat:rcNorm((a.category||'')+' '+(a.sub_category||'')), lk:rcNorm(a.location), dk:rcNorm(a.name), tok:rcTokens(a.name),
+  const pvP=pv.map(a=>({a, cat:rcNorm((a.category||'')+' '+(a.sub_category||'')), lk:siteOfPv(a.location), dk:rcNorm(a.name), tok:rcTokens(a.name),
     nk:rcNorm(a.notes), tokAll:rcTokens((a.name||'')+' '+(a.notes||'')), nsort:rcTokens((a.name||'')+' '+(a.notes||'')).slice().sort().join(' '),
     ids:{serial:rcIdNorm(a.serial,junk), chassis:rcIdNorm(a.chassis,junk), engine:rcIdNorm(a.engine,junk)}}));
   pvP.forEach(x=>{x.head=(x.dk.split(' ').pop()||'');});
@@ -2246,7 +2260,7 @@ function rcEngine(inp){
       results.push({far_record_id:x.r.id, barcode:m.p.a.barcode, outcome:m.outcome, level:m.level, basis:m.basis, confidence:m.conf,
         pv_name:m.p.a.name||null, pv_location:m.p.a.location||null, pv_department:m.p.a.department||null,
         pv_custodian:m.p.a.custodian||null, pv_approval:m.p.a.approval_status||'pending', pv_notes:m.p.a.notes||null,
-        discrepancies:(x.lk&&m.p.lk!==x.lk)?{location:{far:locMap[rcNorm(x.r.location)]||x.r.location,pv:m.p.a.location||''}}:null});
+        discrepancies:(x.lk&&m.p.lk!==x.lk)?{location:{far:rcMapLabel(locMap,x.r.location),pv:m.p.a.location||''}}:null});
     } else {
       const done = x.lk ? cov[x.lk]==='completed' : cov['__project__']==='completed';
       results.push({far_record_id:x.r.id, barcode:null, outcome:done?'missing':'not_yet_verified', level:null, basis:null, confidence:null,
@@ -2267,7 +2281,7 @@ function rcEngine(inp){
 /* FAR location used for reporting: the FAR's own (after mapping), else — for matched/probable
    lines — the location of the physical capture; unmatched lines without a FAR location stay blank. */
 function rcEffLocation(f,r,locMap){
-  if(f&&f.location&&String(f.location).trim()) return (locMap&&locMap[rcNorm(f.location)])||String(f.location).trim();
+  if(f&&f.location&&String(f.location).trim()) return rcMapLabel(locMap,f.location);
   if(r&&(r.outcome==='matched'||r.outcome==='review'||r.outcome==='matched_discrepancy')&&r.pv_location) return String(r.pv_location).trim();
   return '';
 }
@@ -2345,7 +2359,7 @@ function rcBuildGuide(far,results,ctx){
    The FAR copy has no NBV / cost / depreciation. */
 let guideData=null;
 const GD={dim:'loc',f:{loc:null,cat:null,prod:null},q:'',rem:false,openRecent:false};
-const GDS={meta:null,busy:false,loadedAt:0,status:'',dbp:null,mem:{}};
+const GDS={meta:null,busy:false,loadedAt:0,status:'',dbp:null,mem:{},allowed:[],locMap:{}};
 const GD_IDX={loc:0,cat:1,prod:2}, GD_LBL={loc:'Location',cat:'Category',prod:'Product'}, GD_ORDER=['loc','cat','prod'];
 const GD_NOLOC='(location not on FAR)';
 function gdH(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -2353,8 +2367,30 @@ function gdName(dim,v){return (dim==='loc'&&v===GD_NOLOC)?'Not yet located':v;}
 function gdEnc(s){return encodeURIComponent(String(s));}
 function gdKey(x){return 'atp_guide_'+x+'_'+(currentProjectId||'');}
 
+/* ── the officer's own location allocation for this project ([] = no restriction) ── */
+function gdAllowed(){
+  try{
+    const mine=((window._userProjLocs||{})[currentProjectId]||[]).filter(Boolean); if(mine.length) return mine;
+    const al=currentUser&&currentUser.assigned_locations; if(!al) return [];
+    if(Array.isArray(al)) return al.filter(Boolean);
+    if(typeof al==='string'){try{const p=JSON.parse(al);if(Array.isArray(p))return p.filter(Boolean);}catch(e){} return al.split(',').map(x=>x.trim()).filter(Boolean);}
+  }catch(e){}
+  return [];
+}
+/* a Guide location (a project location, or a FAR SITE such as "VIS") is visible if it is one of the officer's
+   locations, or a site that contains at least one of them (site rules: '*' = any room, 'prefix:A|B' = rooms starting A or B) */
+function gdLocVisible(label,allowed,locMap){
+  if(!allowed||!allowed.length) return true;
+  if(label===GD_NOLOC) return true;                    // not yet located: shown, but not tied to a place
+  const A=allowed.map(rcNorm),k=rcNorm(label);
+  if(A.includes(k)) return true;
+  const v=(locMap||{})[k], pre=x=>String(x).slice(7).split('|').map(rcNorm).filter(Boolean), starts=(a,p)=>a===p||a.indexOf(p+' ')===0;
+  if(v==='*'){const prefs=Object.values(locMap||{}).filter(x=>typeof x==='string'&&x.indexOf('prefix:')===0).flatMap(pre);return A.some(a=>!prefs.some(p=>starts(a,p)));}
+  if(typeof v==='string'&&v.indexOf('prefix:')===0){const ps=pre(v);return A.some(a=>ps.some(p=>starts(a,p)));}
+  return false;
+}
 /* ── pure logic (rows are [location, category, product, expected, seen, likely]) ── */
-function gdRows(data,f){return (data&&data.rows||[]).filter(r=>(!f.loc||r[0]===f.loc)&&(!f.cat||r[1]===f.cat)&&(!f.prod||r[2]===f.prod));}
+function gdRows(data,f){const al=GDS.allowed,lm=GDS.locMap;return (data&&data.rows||[]).filter(r=>gdLocVisible(r[0],al,lm)&&(!f.loc||r[0]===f.loc)&&(!f.cat||r[1]===f.cat)&&(!f.prod||r[2]===f.prod));}
 function gdTotals(rows){let e=0,s=0,l=0;rows.forEach(r=>{e+=r[3];s+=r[4];l+=(r[5]||0);});
   return {expected:e,seen:s,likely:l,remaining:Math.max(0,e-s-l),pct:e?Math.round(1000*s/e)/10:0,pctLikely:e?Math.round(1000*(s+l)/e)/10:0};}
 function gdGroup(rows,dim,q,remOnly){
@@ -2365,7 +2401,7 @@ function gdGroup(rows,dim,q,remOnly){
   if(remOnly)list=list.filter(o=>o.remaining>0);
   return list.sort((a,b)=>b.remaining-a.remaining||String(a.key).localeCompare(String(b.key),'en',{numeric:true}));
 }
-function gdRecent(data,f){return (data&&data.recent||[]).filter(x=>(!f.loc||x.loc===f.loc)&&(!f.cat||x.cat===f.cat)&&(!f.prod||x.desc===f.prod));}
+function gdRecent(data,f){const al=GDS.allowed,lm=GDS.locMap;return (data&&data.recent||[]).filter(x=>gdLocVisible(x.loc,al,lm)&&(!f.loc||x.loc===f.loc)&&(!f.cat||x.cat===f.cat)&&(!f.prod||x.desc===f.prod));}
 function gdNextDim(cur,f){for(let k=1;k<=3;k++){const d=GD_ORDER[(GD_ORDER.indexOf(cur)+k)%3];if(!f[d])return d;}return cur;}
 
 /* ── on-device cache (IndexedDB, with in-memory fallback) ── */
@@ -2455,7 +2491,7 @@ async function gdRefresh(full){
 
 /* ── screen ── */
 function gdSetDim(d){GD.dim=d;renderGuide();}
-function gdPick(i){const list=gdGroup(gdRows(guideData,GD.f),GD.dim,GD.q,GD.rem);const o=list[i];if(!o)return;if(GD.f[GD.dim])return;GD.f[GD.dim]=o.key;GD.dim=gdNextDim(GD.dim,GD.f);GD.q='';renderGuide();}
+function gdPick(i){GDS.allowed=gdAllowed();GDS.locMap=(GDS.meta&&GDS.meta.loc_map)||{};const list=gdGroup(gdRows(guideData,GD.f),GD.dim,GD.q,GD.rem);const o=list[i];if(!o)return;if(GD.f[GD.dim])return;GD.f[GD.dim]=o.key;GD.dim=gdNextDim(GD.dim,GD.f);GD.q='';renderGuide();}
 function gdClear(d){GD.f[d]=null;GD.dim=d;GD.q='';renderGuide();}
 function gdSearch(v){GD.q=v;renderGuide(true);}
 function gdToggleRem(){GD.rem=!GD.rem;renderGuide();}
@@ -2463,6 +2499,7 @@ function gdToggleRecent(){GD.openRecent=!GD.openRecent;renderGuide();}
 function renderGuide(keepFocus){
   const el=document.getElementById('guide-body');if(!el)return;
   if(!guideData){el.innerHTML=`<div style="padding:30px 20px;text-align:center;color:var(--text2);font-weight:800;">${GDS.busy?'⏳ Working out what has been seen…<div style="font-weight:600;font-size:12px;margin-top:6px;">The first time can take a few seconds while the register downloads.</div>':gdH(GDS.status||'No guide available for this project.')}</div>`;return;}
+  GDS.allowed=gdAllowed();GDS.locMap=(GDS.meta&&GDS.meta.loc_map)||{};
   const rows=gdRows(guideData,GD.f),T=gdTotals(rows),list=gdGroup(rows,GD.dim,GD.q,GD.rem),rec=gdRecent(guideData,GD.f),off=guideData.mode==='official';
   const chips=GD_ORDER.filter(d=>GD.f[d]).map(d=>`<button class="gd-chip" onclick="gdClear('${d}')">${GD_LBL[d]}: ${gdH(gdName(d,GD.f[d]))} ✕</button>`).join('');
   const asAt=guideData.asAt?new Date(guideData.asAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
@@ -2472,6 +2509,7 @@ function renderGuide(keepFocus){
       <div class="gd-bar"><i style="width:${Math.min(100,T.pct)}%"></i><i class="lk" style="width:${Math.min(100-Math.min(100,T.pct),T.expected?100*T.likely/T.expected:0)}%"></i></div>
       <div class="gd-sub">${T.pct}% seen · <b>${T.remaining.toLocaleString()} still to find</b> · ${gdH(asAt)} <button class="gd-link" onclick="gdRefresh(true)">↻ refresh</button></div>
       ${GDS.status?`<div class="gd-sub" style="margin-top:4px;color:var(--acc2);font-weight:800;">${gdH(GDS.status)}</div>`:''}</div>`;
+  if(GDS.allowed.length){const nm=GDS.allowed.slice(0,4).map(gdH).join(', ');h+=`<div class="gd-note">📍 Showing your allocated locations only: ${nm}${GDS.allowed.length>4?` + ${GDS.allowed.length-4} more`:''}</div>`;}
   if(guideData.far_has_location===false)h+=`<div class="gd-note">The client's register has no locations, so a location only shows where items were already found. Items not found yet appear under “Not yet located”.</div>`;
   if(rec.length){
     h+=`<div class="gd-alert" onclick="gdToggleRecent()"><b>🆕 ${rec.length} recently bought item${rec.length>1?'s':''} not seen yet</b><span>${GD.openRecent?'hide ▲':'show ▼'}</span></div>`;
