@@ -2349,6 +2349,35 @@ const sb = {
     });
     return r.json();
   },
+  /* Server-side row cap: Supabase/PostgREST returns at most 1,000 rows per request (the project's
+     "Max rows" setting), however many rows exist. queryAll() pages through the table so large
+     registers load completely; count() asks the server for the exact total without downloading rows. */
+  async queryAll(table, params=''){
+    let p=params||'?'; if(p[0]!=='?')p='?'+p;
+    if(/[?&]order=/.test(p)) p=p.replace(/([?&]order=)([^&]*)/,(m,k,v)=>/(^|,)id\./.test(v)?m:k+v+',id.asc');
+    else p+=(p==='?'?'':'&')+'order=id.asc';
+    const out=[]; let total=null;
+    for(let page=0;page<500;page++){
+      const r=await fetch(`${SUPABASE_URL}/rest/v1/${table}${p}&limit=1000&offset=${out.length}`,{
+        headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+authToken(),'Prefer':'count=exact'}
+      });
+      const body=await r.json();
+      if(!r.ok||!Array.isArray(body)) return body;      // error object: callers already handle non-arrays
+      const m=(r.headers.get('Content-Range')||'').match(/\/(\d+)$/); if(m) total=parseInt(m[1],10);
+      if(!body.length) break;
+      out.push(...body);
+      if(total!==null && out.length>=total) break;
+    }
+    return out;
+  },
+  async count(table, params=''){
+    let p=params||'?'; if(p[0]!=='?')p='?'+p;
+    const r=await fetch(`${SUPABASE_URL}/rest/v1/${table}${p}${p==='?'?'':'&'}select=id&limit=1`,{
+      headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+authToken(),'Prefer':'count=exact'}
+    });
+    const m=(r.headers.get('Content-Range')||'').match(/\/(\d+)$/);
+    return (r.ok&&m)?parseInt(m[1],10):null;
+  },
   async insert(table, data){
     const r=await fetch(`${SUPABASE_URL}/rest/v1/${table}`,{
       method:'POST',
@@ -2899,7 +2928,7 @@ async function switchWorkspace(companyId){
   updateBackupNavVisibility();
   // Reload assets for this company
   if(CONFIGURED){
-    try{allAssets=await sb.query('assets',`?company_id=eq.${companyId}&select=*&order=created_at.desc`);if(!Array.isArray(allAssets))allAssets=[];}catch(e){}
+    try{allAssets=await sb.queryAll('assets',`?company_id=eq.${companyId}&select=*&order=created_at.desc`);if(!Array.isArray(allAssets))allAssets=[];}catch(e){}
   } else {
     allAssets=getLocalAssets().filter(a=>!a.company_id||a.company_id===companyId);
   }
@@ -4032,7 +4061,7 @@ async function initAdmin(){
       const assetQuery=activeCompanyId
         ?`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`
         :`?select=*&order=created_at.desc`;
-      const assetsRes=await sb.query('assets',assetQuery);
+      const assetsRes=await sb.queryAll('assets',assetQuery);
       if(Array.isArray(assetsRes)){
         allAssets=assetsRes;
       } else {
@@ -4396,7 +4425,7 @@ function show(name){
   if(name==='companies'){renderCompanies();}
   if(name==='assets'){
     if(CONFIGURED&&activeCompanyId){
-      sb.query('assets',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`)
+      sb.queryAll('assets',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`)
         .then(res=>{if(Array.isArray(res))allAssets=res;renderAssets();})
         .catch(()=>renderAssets());
     } else { renderAssets(); }
@@ -5875,7 +5904,7 @@ function statusBadge(status){
 async function refreshDash(){
   if(CONFIGURED&&activeCompanyId){
     try{
-      allAssets=await sb.query('assets',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`);
+      allAssets=await sb.queryAll('assets',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`);
       if(!Array.isArray(allAssets))allAssets=[];
     }catch(e){}
   }
@@ -8776,7 +8805,7 @@ async function laDeleteRange(id){
 // expectedLabels: array of exact barcode strings expected to exist.
 // assignedUsername: if set, flags any capture by a different user as a mismatch.
 async function laComputeGaps(projId, prefix, expectedLabels, assignedUsername){
-  const captured=await sb.query('assets',`?project_id=eq.${projId}&barcode=ilike.${encodeURIComponent(prefix)}*&select=barcode,registered_by,approval_status`);
+  const captured=await sb.queryAll('assets',`?project_id=eq.${projId}&barcode=ilike.${encodeURIComponent(prefix)}*&select=barcode,registered_by,approval_status`);
   const byBarcode={};
   if(Array.isArray(captured)) captured.forEach(a=>{ byBarcode[a.barcode]=a; });
   const rows=expectedLabels.map(label=>{
@@ -8798,7 +8827,7 @@ async function laRunAuto(){
   const pad=parseInt(document.getElementById('la-auto-pad').value)||4;
   if(!prefix){toast('Enter a prefix','err');return;}
   toast('Scanning…','ok');
-  const captured=await sb.query('assets',`?project_id=eq.${projId}&barcode=ilike.${encodeURIComponent(prefix)}*&select=barcode`);
+  const captured=await sb.queryAll('assets',`?project_id=eq.${projId}&barcode=ilike.${encodeURIComponent(prefix)}*&select=barcode`);
   const nums=[];
   if(Array.isArray(captured)) captured.forEach(a=>{
     const m=String(a.barcode||'').match(new RegExp('^'+prefix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(\\d+)$','i'));
@@ -8880,10 +8909,10 @@ async function runBackup(){
     // so the backup is a true point-in-time snapshot, not stale UI state.
     const [companyRows,assets,users,projects,assignments,config]=await Promise.all([
       sb.query('companies',`?id=eq.${cid}&select=*`),
-      sb.query('assets',`?company_id=eq.${cid}&select=*`),
-      sb.query('users',`?company_id=eq.${cid}&select=*`),
-      sb.query('projects',`?company_id=eq.${cid}&select=*`),
-      sb.query('project_assignments',`?company_id=eq.${cid}&select=*`),
+      sb.queryAll('assets',`?company_id=eq.${cid}&select=*`),
+      sb.queryAll('users',`?company_id=eq.${cid}&select=*`),
+      sb.queryAll('projects',`?company_id=eq.${cid}&select=*`),
+      sb.queryAll('project_assignments',`?company_id=eq.${cid}&select=*`),
       sb.query('config',`?company_id=eq.${cid}&select=*`),
     ]);
     const backup={
@@ -8952,14 +8981,14 @@ async function confirmAndRunRestore(backup){
   let existingCounts={assets:0,users:0,projects:0,project_assignments:0,config:0};
   try{
     const [a,u,p,pa,c]=await Promise.all([
-      sb.query('assets',`?company_id=eq.${cid}&select=id`),
+      sb.count('assets',`?company_id=eq.${cid}`),
       sb.query('users',`?company_id=eq.${cid}&select=id`),
       sb.query('projects',`?company_id=eq.${cid}&select=id`),
       sb.query('project_assignments',`?company_id=eq.${cid}&select=id`),
       sb.query('config',`?company_id=eq.${cid}&select=id`),
     ]);
     existingCounts={
-      assets:Array.isArray(a)?a.length:0, users:Array.isArray(u)?u.length:0,
+      assets:(typeof a==='number')?a:(Array.isArray(a)?a.length:0), users:Array.isArray(u)?u.length:0,
       projects:Array.isArray(p)?p.length:0, project_assignments:Array.isArray(pa)?pa.length:0,
       config:Array.isArray(c)?c.length:0,
     };
@@ -9044,7 +9073,7 @@ async function runRestore(){
   // Refresh everything from the now-restored data
   if(activeCompanyId){
     try{
-      allAssets=await sb.query('assets',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`);
+      allAssets=await sb.queryAll('assets',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`);
       allUsers=await sb.query('users',`?company_id=eq.${activeCompanyId}&select=*`);
       allProjects=await sb.query('projects',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`);
       allAssignments=await sb.query('project_assignments',`?company_id=eq.${activeCompanyId}&select=*`);
@@ -10336,7 +10365,7 @@ async function refreshAssetRegister(){
   if(!CONFIGURED||!activeCompanyId){renderAssets();return;}
   try{
     toast('Refreshing…','info');
-    const fresh=await sb.query('assets',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`);
+    const fresh=await sb.queryAll('assets',`?company_id=eq.${activeCompanyId}&select=*&order=created_at.desc`);
     if(Array.isArray(fresh)){
       allAssets=allAssets.filter(a=>a.company_id!==activeCompanyId).concat(fresh);
       renderAssets();
