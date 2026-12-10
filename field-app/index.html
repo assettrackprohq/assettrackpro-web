@@ -1080,6 +1080,35 @@ const sb = {
     if(!r.ok) throw new Error((body&&body.message)||JSON.stringify(body));
     return body;
   },
+  /* Server-side row cap: Supabase returns at most 1,000 rows per request. queryAll() pages through
+     so nothing is silently cut off; count() returns the exact total without downloading rows. */
+  async queryAll(table, params=''){
+    let p=params||'?'; if(p[0]!=='?')p='?'+p;
+    if(/[?&]order=/.test(p)) p=p.replace(/([?&]order=)([^&]*)/,(m,k,v)=>/(^|,)id\./.test(v)?m:k+v+',id.asc');
+    else p+=(p==='?'?'':'&')+'order=id.asc';
+    const out=[]; let total=null;
+    for(let page=0;page<500;page++){
+      const r=await fetch(`${SUPABASE_URL}/rest/v1/${table}${p}&limit=1000&offset=${out.length}`,{
+        headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+authToken(),'Content-Type':'application/json','Prefer':'count=exact'}
+      });
+      const body=await r.json();
+      if(!r.ok) throw new Error((body&&body.message)||JSON.stringify(body));
+      const m=(r.headers.get('Content-Range')||'').match(/\/(\d+)$/); if(m) total=parseInt(m[1],10);
+      if(!body.length) break;
+      out.push(...body);
+      if(total!==null && out.length>=total) break;
+    }
+    return out;
+  },
+  async count(table, params=''){
+    let p=params||'?'; if(p[0]!=='?')p='?'+p;
+    const r=await fetch(`${SUPABASE_URL}/rest/v1/${table}${p}${p==='?'?'':'&'}select=id&limit=1`,{
+      headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+authToken(),'Prefer':'count=exact'}
+    });
+    const m=(r.headers.get('Content-Range')||'').match(/\/(\d+)$/);
+    if(!r.ok||!m) throw new Error('count unavailable');
+    return parseInt(m[1],10);
+  },
   async insert(table, data){
     const payload=(table==='assets')?this.cleanAsset(data):data;
     const r=await fetch(`${SUPABASE_URL}/rest/v1/${table}`,{
@@ -1350,8 +1379,7 @@ async function checkTenantAccessAtLogin(user){
     currentCompanyTier = Number(co.tier)||0;
     // Fetch current asset count for this company
     try{
-      const countRes=await sb.query('assets',`?company_id=eq.${encodeURIComponent(user.company_id)}&select=id`);
-      currentCompanyAssetCount = Array.isArray(countRes) ? countRes.length : 0;
+      currentCompanyAssetCount = await sb.count('assets',`?company_id=eq.${encodeURIComponent(user.company_id)}`);
     }catch(e){ currentCompanyAssetCount=0; }
     // Fetch projects assigned to this user
     try{
@@ -1651,7 +1679,7 @@ async function loadMyRangeWidget(){
     if(!Array.isArray(ranges)||!ranges.length){ el.style.display='none'; return; }
     const cards=await Promise.all(ranges.map(async r=>{
       const expectedCount=r.end_num-r.start_num+1;
-      const captured=await sb.query('assets',`?project_id=eq.${encodeURIComponent(currentProjectId)}&barcode=ilike.${encodeURIComponent(r.prefix)}*&registered_by=eq.${encodeURIComponent(currentUser.username)}&select=barcode`);
+      const captured=await sb.queryAll('assets',`?project_id=eq.${encodeURIComponent(currentProjectId)}&barcode=ilike.${encodeURIComponent(r.prefix)}*&registered_by=eq.${encodeURIComponent(currentUser.username)}&select=barcode`);
       const have=new Set();
       if(Array.isArray(captured)) captured.forEach(a=>{
         const m=String(a.barcode||'').match(new RegExp('^'+r.prefix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(\\d+)$','i'));
