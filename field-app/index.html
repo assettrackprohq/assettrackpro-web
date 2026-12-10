@@ -1058,6 +1058,21 @@ document.addEventListener('DOMContentLoaded',function(){
 });
 
 // ── Supabase REST helper (no SDK needed) ──
+
+/* Incomplete-load warning: shown if a paged load returns fewer rows than the server says exist. */
+const ATP_LOAD_ISSUES={};
+function atpLoadWarn(table,got,total,why){ATP_LOAD_ISSUES[table]={got:got,total:total,why:why||''};atpLoadBanner();}
+function atpLoadClear(table){ if(ATP_LOAD_ISSUES[table]){ delete ATP_LOAD_ISSUES[table]; atpLoadBanner(); } }
+function atpLoadBanner(){
+  let b=document.getElementById('atp-load-warn');
+  const keys=Object.keys(ATP_LOAD_ISSUES);
+  if(!keys.length){ if(b) b.remove(); return; }
+  if(!b){ b=document.createElement('div'); b.id='atp-load-warn';
+    b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#b3261e;color:#fff;font:600 12px/1.4 system-ui,sans-serif;padding:8px 12px;text-align:center;';
+    document.body.appendChild(b); }
+  b.innerHTML='⚠ Incomplete data: '+keys.map(function(k){var i=ATP_LOAD_ISSUES[k];return k+' loaded '+(i.total!=null?i.got+' of '+i.total:i.got+' rows');}).join('; ')+'. Some figures may be wrong. Reopen the app; if this persists, contact your admin. <button onclick="document.getElementById(\'atp-load-warn\').remove()" style="margin-left:8px;background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:6px;padding:2px 8px;">Dismiss</button>';
+}
+
 const sb = {
   // Columns that exist in the assets table — strip anything else before insert/update
   ASSET_COLS:['id','barcode','company_id','name','category','sub_category','location',
@@ -1092,12 +1107,13 @@ const sb = {
         headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+authToken(),'Content-Type':'application/json','Prefer':'count=exact'}
       });
       const body=await r.json();
-      if(!r.ok) throw new Error((body&&body.message)||JSON.stringify(body));
+      if(!r.ok){ atpLoadWarn(table,out.length,total,'load failed'); throw new Error((body&&body.message)||JSON.stringify(body)); }
       const m=(r.headers.get('Content-Range')||'').match(/\/(\d+)$/); if(m) total=parseInt(m[1],10);
       if(!body.length) break;
       out.push(...body);
       if(total!==null && out.length>=total) break;
     }
+    if(total!==null && out.length<total) atpLoadWarn(table,out.length,total,'stopped early'); else atpLoadClear(table);
     return out;
   },
   async count(table, params=''){
