@@ -2342,6 +2342,28 @@ document.addEventListener('DOMContentLoaded',function(){
   });
 });
 
+
+/* ── Incomplete-load warning ─────────────────────────────────────────────
+   If a paged load returns fewer rows than the server says exist (or fails part-way),
+   show a persistent red banner so nobody works from, or backs up, partial data unknowingly. */
+const ATP_LOAD_ISSUES={};
+function atpLoadWarn(table,got,total,why){
+  ATP_LOAD_ISSUES[table]={got:got,total:total,why:why||''};
+  atpLoadBanner();
+}
+function atpLoadClear(table){ if(ATP_LOAD_ISSUES[table]){ delete ATP_LOAD_ISSUES[table]; atpLoadBanner(); } }
+function atpLoadBanner(){
+  let b=document.getElementById('atp-load-warn');
+  const keys=Object.keys(ATP_LOAD_ISSUES);
+  if(!keys.length){ if(b) b.remove(); return; }
+  if(!b){
+    b=document.createElement('div'); b.id='atp-load-warn';
+    b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#b3261e;color:#fff;font:600 12px/1.4 system-ui,sans-serif;padding:8px 14px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+    document.body.appendChild(b);
+  }
+  b.innerHTML='⚠ Incomplete data: '+keys.map(function(k){var i=ATP_LOAD_ISSUES[k];return k+' loaded '+(i.total!=null?i.got+' of '+i.total:i.got+' rows')+(i.why?' ('+i.why+')':'');}).join('; ')+'. Totals and reports on screen may be wrong. Refresh the page; if this persists, contact support. <button onclick="document.getElementById(\'atp-load-warn\').remove()" style="margin-left:10px;background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:6px;padding:2px 8px;cursor:pointer;">Dismiss</button>';
+}
+
 const sb = {
   async query(table, params=''){
     const r=await fetch(`${SUPABASE_URL}/rest/v1/${table}${params}`,{
@@ -2362,12 +2384,13 @@ const sb = {
         headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+authToken(),'Prefer':'count=exact'}
       });
       const body=await r.json();
-      if(!r.ok||!Array.isArray(body)) return body;      // error object: callers already handle non-arrays
+      if(!r.ok||!Array.isArray(body)){ atpLoadWarn(table,out.length,total,'load failed'); return body; }   // error object: callers already handle non-arrays
       const m=(r.headers.get('Content-Range')||'').match(/\/(\d+)$/); if(m) total=parseInt(m[1],10);
       if(!body.length) break;
       out.push(...body);
       if(total!==null && out.length>=total) break;
     }
+    if(total!==null && out.length<total) atpLoadWarn(table,out.length,total,'stopped early'); else atpLoadClear(table);
     return out;
   },
   async count(table, params=''){
@@ -8915,6 +8938,13 @@ async function runBackup(){
       sb.queryAll('project_assignments',`?company_id=eq.${cid}&select=*`),
       sb.query('config',`?company_id=eq.${cid}&select=*`),
     ]);
+    // Never write a partial backup: stop if any table failed to load or came back short.
+    const bad=[['assets',assets],['users',users],['projects',projects],['project_assignments',assignments]].filter(([t,v])=>!Array.isArray(v)||ATP_LOAD_ISSUES[t]).map(([t])=>t);
+    if(bad.length){
+      toast('Backup stopped: '+bad.join(', ')+' did not load completely. Refresh and try again.','err');
+      if(btn){btn.disabled=false;btn.textContent='⬇ Download Backup';}
+      return;
+    }
     const backup={
       atp_backup_version:1,
       exported_at:new Date().toISOString(),
