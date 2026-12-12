@@ -2407,7 +2407,7 @@ const GDS={meta:null,busy:false,loadedAt:0,status:'',dbp:null,mem:{},allowed:[],
 const GD_IDX={loc:0,cat:1,prod:2}, GD_LBL={loc:'Location',cat:'Category',prod:'Product'}, GD_ORDER=['loc','cat','prod'];
 const GD_NOLOC='(location not on FAR)';
 function gdH(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-function gdName(dim,v){return (dim==='loc'&&v===GD_NOLOC)?'Not yet located':v;}
+function gdName(dim,v){return (dim==='loc'&&v===GD_NOLOC)?((guideData&&guideData.far_has_location===false)?'Still to find (location unknown)':'Not yet located'):v;}
 function gdEnc(s){return encodeURIComponent(String(s));}
 function gdKey(x){return 'atp_guide_'+x+'_'+(currentProjectId||'');}
 
@@ -2435,6 +2435,15 @@ function gdLocVisible(label,allowed,locMap){
 }
 /* ── pure logic (rows are [location, category, product, expected, seen, likely]) ── */
 function gdRows(data,f){const al=GDS.allowed,lm=GDS.locMap;return (data&&data.rows||[]).filter(r=>gdLocVisible(r[0],al,lm)&&(!f.loc||r[0]===f.loc)&&(!f.cat||r[1]===f.cat)&&(!f.prod||r[2]===f.prod));}
+/* Views of the Guide's rows. When the client's FAR has NO locations, an unfound item cannot be tied to a room, so:
+   - the headline and the Category / Product lists cover the WHOLE PROJECT (every officer's finds);
+   - the Location list shows only this officer's allocated locations plus the "location unknown" bucket;
+   - "found in your locations" is a separate figure. */
+function gdViews(){
+  const noLoc=!!(guideData&&guideData.far_has_location===false), mine=gdRows(guideData,GD.f), f=GD.f;
+  const proj=noLoc?((guideData&&guideData.rows)||[]).filter(r=>(!f.loc||r[0]===f.loc)&&(!f.cat||r[1]===f.cat)&&(!f.prod||r[2]===f.prod)):mine;
+  return {noLoc:noLoc,mine:mine,proj:proj,list:(noLoc&&GD.dim==='loc')?mine:proj};
+}
 function gdTotals(rows){let e=0,s=0,l=0;rows.forEach(r=>{e+=r[3];s+=r[4];l+=(r[5]||0);});
   return {expected:e,seen:s,likely:l,remaining:Math.max(0,e-s-l),pct:e?Math.round(1000*s/e)/10:0,pctLikely:e?Math.round(1000*(s+l)/e)/10:0};}
 function gdGroup(rows,dim,q,remOnly){
@@ -2535,7 +2544,7 @@ async function gdRefresh(full){
 
 /* ── screen ── */
 function gdSetDim(d){GD.dim=d;renderGuide();}
-function gdPick(i){GDS.allowed=gdAllowed();GDS.locMap=(GDS.meta&&GDS.meta.loc_map)||{};const list=gdGroup(gdRows(guideData,GD.f),GD.dim,GD.q,GD.rem);const o=list[i];if(!o)return;if(GD.f[GD.dim])return;GD.f[GD.dim]=o.key;GD.dim=gdNextDim(GD.dim,GD.f);GD.q='';renderGuide();}
+function gdPick(i){GDS.allowed=gdAllowed();GDS.locMap=(GDS.meta&&GDS.meta.loc_map)||{};const list=gdGroup(gdViews().list,GD.dim,GD.q,GD.rem);const o=list[i];if(!o)return;if(GD.f[GD.dim])return;GD.f[GD.dim]=o.key;GD.dim=gdNextDim(GD.dim,GD.f);GD.q='';renderGuide();}
 function gdClear(d){GD.f[d]=null;GD.dim=d;GD.q='';renderGuide();}
 function gdSearch(v){GD.q=v;renderGuide(true);}
 function gdToggleRem(){GD.rem=!GD.rem;renderGuide();}
@@ -2544,17 +2553,19 @@ function renderGuide(keepFocus){
   const el=document.getElementById('guide-body');if(!el)return;
   if(!guideData){el.innerHTML=`<div style="padding:30px 20px;text-align:center;color:var(--text2);font-weight:800;">${GDS.busy?'⏳ Working out what has been seen…<div style="font-weight:600;font-size:12px;margin-top:6px;">The first time can take a few seconds while the register downloads.</div>':gdH(GDS.status||'No guide available for this project.')}</div>`;return;}
   GDS.allowed=gdAllowed();GDS.locMap=(GDS.meta&&GDS.meta.loc_map)||{};
-  const rows=gdRows(guideData,GD.f),T=gdTotals(rows),list=gdGroup(rows,GD.dim,GD.q,GD.rem),rec=gdRecent(guideData,GD.f),off=guideData.mode==='official';
+  const V=gdViews(),T=gdTotals(V.proj),list=gdGroup(V.list,GD.dim,GD.q,GD.rem),rec=gdRecent(guideData,GD.f),off=guideData.mode==='official';
+  const mineT=(V.noLoc&&GDS.allowed.length)?gdTotals(V.mine.filter(r=>r[0]!==GD_NOLOC)):null;
   const chips=GD_ORDER.filter(d=>GD.f[d]).map(d=>`<button class="gd-chip" onclick="gdClear('${d}')">${GD_LBL[d]}: ${gdH(gdName(d,GD.f[d]))} ✕</button>`).join('');
   const asAt=guideData.asAt?new Date(guideData.asAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
   let h=off?`<div class="gd-mode off"><b>OFFICIAL RESULT</b> · the admin's reconciliation · as at ${gdH(asAt)}${guideData.offline?' · saved copy':''}</div>`
            :`<div class="gd-mode est"><b>FIELD ESTIMATE</b> · live from captures${guideData.unsynced?` · includes ${guideData.unsynced} of your unsynced`:''}${guideData.offline?' · offline, last downloaded data':''} · not the official reconciliation</div>`;
-  h+=`<div class="gd-sum"><div class="gd-big">${T.seen.toLocaleString()} <span>of ${T.expected.toLocaleString()} seen${T.likely?` · ${T.likely.toLocaleString()} likely`:''}</span></div>
+  h+=`<div class="gd-sum">${V.noLoc?'<div class="gd-sub" style="margin:0 0 2px;font-weight:800;letter-spacing:.5px;">WHOLE PROJECT · ALL OFFICERS</div>':''}<div class="gd-big">${T.seen.toLocaleString()} <span>of ${T.expected.toLocaleString()} seen${T.likely?` · ${T.likely.toLocaleString()} likely`:''}</span></div>
       <div class="gd-bar"><i style="width:${Math.min(100,T.pct)}%"></i><i class="lk" style="width:${Math.min(100-Math.min(100,T.pct),T.expected?100*T.likely/T.expected:0)}%"></i></div>
       <div class="gd-sub">${T.pct}% seen · <b>${T.remaining.toLocaleString()} still to find</b> · ${gdH(asAt)} <button class="gd-link" onclick="gdRefresh(true)">↻ refresh</button></div>
+      ${mineT?`<div class="gd-sub" style="margin-top:6px;font-weight:800;">📍 Found in your locations: <b>${mineT.seen.toLocaleString()}</b>${mineT.likely?` · ${mineT.likely.toLocaleString()} likely`:''}</div>`:''}
       ${GDS.status?`<div class="gd-sub" style="margin-top:4px;color:var(--acc2);font-weight:800;">${gdH(GDS.status)}</div>`:''}</div>`;
-  if(GDS.allowed.length){const nm=GDS.allowed.slice(0,4).map(gdH).join(', ');h+=`<div class="gd-note">📍 Showing your allocated locations only: ${nm}${GDS.allowed.length>4?` + ${GDS.allowed.length-4} more`:''}</div>`;}
-  if(guideData.far_has_location===false)h+=`<div class="gd-note">The client's register has no locations, so a location only shows where items were already found. Items not found yet appear under “Not yet located”.</div>`;
+  if(GDS.allowed.length){const nm=GDS.allowed.slice(0,4).map(gdH).join(', ');h+=`<div class="gd-note">📍 ${V.noLoc?'Your allocated locations':'Showing your allocated locations only'}: ${nm}${GDS.allowed.length>4?` + ${GDS.allowed.length-4} more`:''}${V.noLoc?'. The Location list below shows only these.':''}</div>`;}
+  if(guideData.far_has_location===false)h+=`<div class="gd-note">The client's register has no locations, so items not found yet can't be tied to a place. The totals above cover the whole project; those items are listed under “Still to find (location unknown)”.</div>`;
   if(rec.length){
     h+=`<div class="gd-alert" onclick="gdToggleRecent()"><b>🆕 ${rec.length} recently bought item${rec.length>1?'s':''} not seen yet</b><span>${GD.openRecent?'hide ▲':'show ▼'}</span></div>`;
     if(GD.openRecent)h+=`<div class="gd-recent">`+rec.slice(0,60).map(x=>`<div class="gd-ri"><b>${gdH(x.desc)}</b><div>${gdH(x.code)} · ${gdH(gdName('loc',x.loc))} · bought ${gdH((x.acq||'').slice(0,7))}</div></div>`).join('')+(rec.length>60?`<div class="gd-ri">+ ${rec.length-60} more…</div>`:'')+`</div>`;
