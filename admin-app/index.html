@@ -1939,10 +1939,11 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...';</div>
 // ══════════════════════════════════════════════════════
 const APP_VERSION = {
   major: 2,
-  minor: 0,
-  build: '2025.03',
+  minor: 1,
+  build: '2026.12.17',
   label: 'Multi-Tenant SaaS',
-  releaseDate: '2025-03-19',
+  releaseDate: '2026-12-17',
+  changes: 'Full-register paging (no 1,000-row cap) · incomplete-data warning · backup guard · styled client Excel report with location check',
 };
 const APP_VERSION_STR = `v${APP_VERSION.major}.${APP_VERSION.minor} · Build ${APP_VERSION.build} · ${APP_VERSION.label}`;
 
@@ -1951,8 +1952,9 @@ document.addEventListener('DOMContentLoaded', function(){
   const targets = ['ls-version-stamp','sb-version-stamp','dash-version-badge'];
   targets.forEach(id => {
     const el = document.getElementById(id);
-    if(el) el.textContent = APP_VERSION_STR;
+    if(el){ el.textContent = APP_VERSION_STR; el.title = 'Released ' + APP_VERSION.releaseDate + ' — ' + APP_VERSION.changes; }
   });
+  console.info('AssetTrackPro Admin', APP_VERSION_STR, APP_VERSION.releaseDate);
 });
 
 // ══════════════════════════════════════════════════════
@@ -3990,6 +3992,7 @@ function completeLogin(user){
   if(user.role==='sub_admin'){
     document.querySelectorAll('[data-admin-only]').forEach(el=>{
       if((el.getAttribute('onclick')||'').includes("show('database')") && LICENCE_GATE_ACTIVE) return;
+      if((el.getAttribute('onclick')||'').includes("show('recon')")) return;     // Sub-Admin can run and review reconciliations
       el.style.display='none';
     });
   }
@@ -5273,6 +5276,10 @@ async function rcSchemaCheck(){
   for(const [t,c] of probes){ try{await rcFetch(`${t}?select=${c}&limit=1`);}catch(e){return e.message==='RECON_TABLES_MISSING'?'RECON_TABLES_MISSING':'RECON_UPGRADE_NEEDED';} }
   return 'ok';
 }
+/* Sub-Admin can run and review reconciliations. Only an Admin can replace the client's FAR, lock or unlock the Official result,
+   or change Field Guide settings. The database enforces the same rule (recon-subadmin.sql); this just stops the screen offering it. */
+function rcAdminOnly(){return !(currentUser&&currentUser.role==='sub_admin');}
+function rcDenied(what){if(rcAdminOnly())return false;toast('⛔ Only an Admin can '+what,'err');return true;}
 function rcBlocked(code){
   document.getElementById('rc-body').style.display='none';
   document.getElementById('rc-msg').innerHTML=code==='RECON_TABLES_MISSING'
@@ -5350,11 +5357,13 @@ function rcRenderSnap(){
       <div style="font-size:12px;color:var(--text2);margin-top:4px;">${rcFmt(RC.snap.row_count)} FAR lines · uploaded by ${rcH(RC.snap.uploaded_by||'—')} · ${RC.snap.committed_at?new Date(RC.snap.committed_at).toLocaleString():''}${dups?` · ${dups} repeated asset code${dups>1?'s':''} kept as separate lines`:''}</div>
       <div style="font-size:11px;color:var(--text3);margin-top:4px;">Locked as evidence of what the client claimed. Uploading a new file replaces it for future runs; earlier runs keep pointing at their own snapshot.</div></div>`;
   }
-  h+=`<div class="fg"><div class="fl">${RC.snap?'Upload a replacement FAR (Excel or CSV)':'Upload the client FAR (Excel or CSV)'}</div>
+  if(!rcAdminOnly())h+=`<div style="font-size:12px;color:var(--text2);padding:10px 14px;border:2px dashed var(--border);border-radius:10px;">${RC.snap?'Only an Admin can upload a replacement FAR.':'No FAR has been committed for this project yet. Ask an Admin to upload and commit the client FAR; you can then run and review.'}</div>`;
+  else h+=`<div class="fg"><div class="fl">${RC.snap?'Upload a replacement FAR (Excel or CSV)':'Upload the client FAR (Excel or CSV)'}</div>
       <input class="fi" type="file" accept=".xlsx,.xls,.csv" onchange="rcHandleFile(this)"></div><div id="rc-upload"></div>`;
   el.innerHTML=h; if(RC.up) rcRenderUpload();
 }
 function rcHandleFile(inp){
+  if(rcDenied('upload or replace the client FAR')){inp.value='';return;}
   const f=inp.files[0];if(!f)return;RC.upErr=null;
   if(f.size>15*1024*1024){toast('File too large (max 15 MB)','err');return;}
   const rd=new FileReader();
@@ -5431,6 +5440,7 @@ function rcRenderUpload(){
   el.innerHTML=h;
 }
 async function rcCommit(){
+  if(rcDenied('commit or replace the client FAR'))return;
   const u=RC.up;if(!u||!u.built||RC.busy)return;
   const {recs,iss}=u.built;
   if(RC.snap&&!confirm('This replaces the current committed FAR for this project. Earlier runs keep their own snapshot. Continue?'))return;
@@ -5749,7 +5759,157 @@ function rcExportCSV(){
   const pn=((rcProj()||{}).name||'project').replace(/[^a-z0-9]+/gi,'_');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download=`FAR_Recon_${pn}_${rcStamp()}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 }
-/* Client report: SUMMARY / FAR / MATCHED / FAR UNMATCHED / SURPLUS PV, same layout the clients already receive */
+/* ── CLIENT REPORT BUILDER (pure; no DOM, no network) ────────────────────────────────
+   Same look as the Management report: FAR headings blue, PV (physical verification) text RED everywhere,
+   colour-coded RECON STATUS, and a LOCATION CHECK indicator (cross-location match / location taken from PV).
+   spec = {title, subs:[text], sheets:[{name, kind:'far'|'matched'|'review'|'unmatched'|'surplus', hdr:[...], rows:[[...]]}]}
+   Row 1 of every data sheet stays the header row, so pivots and lookups the clients already use keep working. */
+const RCC_LF={cross:'CROSS-LOCATION MATCH',pv:'LOCATION FROM PV',same:'SAME LOCATION'};
+function rcLocFlag(f,r){
+  if(!f||!r||!r.barcode) return '';
+  if(!(r.outcome==='matched'||r.outcome==='review'||r.outcome==='matched_discrepancy')) return '';
+  if(r.discrepancies&&r.discrepancies.location) return RCC_LF.cross;                       // engine: found in a different location than the FAR says
+  if(!(f.location&&String(f.location).trim())) return r.pv_location?RCC_LF.pv:'';          // FAR has no location → the PV location is shown instead
+  return RCC_LF.same;
+}
+async function rcMakeClientXlsx(spec,ExcelJS){
+  const wb=new ExcelJS.Workbook(); wb.creator='AssetTrack Pro'; wb.created=new Date();
+  const FONT='Calibri', argb=h=>'FF'+h, fill=h=>({type:'pattern',pattern:'solid',fgColor:{argb:argb(h)}});
+  const C={blue:'1F4E79',grey:'404040',orange:'C55A11',green:'1B7F3B',red:'FF0000',pvTint:'FDE9E7',amber:'FFF2CC',peach:'FBE5D6',tot:'EAF1F8',band:'F7F9FC'};
+  const thin={style:'thin',color:{argb:'FFBFBFBF'}}, box={top:thin,left:thin,bottom:thin,right:thin};
+  const NF={money:'#,##0.00;-#,##0.00',moneyDash:'#,##0.00;-#,##0.00;"-"',date:'dd mmm yyyy',int:'#,##0',text:'@'};
+  const STATUS={'MATCHED':{fill:'DDEFDD',color:'1B7F3B'},'PROBABLE (REVIEW)':{fill:'FFF2CC',color:'7F6000'},'FAR UNMATCHED':{fill:'F8D7DA',color:'B03A2E'},'NOT YET VERIFIED':{fill:'FBE5D6',color:'C55A11'},'SURPLUS PV':{fill:'FDE9E7',color:'FF0000'}};
+  const TAB={far:C.blue,matched:'1B7F3B',review:'B9770E',unmatched:'B03A2E',surplus:'FF0000'};
+  const colL=n=>{let s='';while(n>0){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26);}return s;};
+  const pvRich=(t,font)=>{const parts=String(t).split(/(\bPV\b)/).filter(p=>p!=='');return parts.length<2?String(t):{richText:parts.map(p=>({text:p,font:p==='PV'?{...font,bold:true,color:{argb:argb(C.red)}}:font}))};};   // any standalone “PV” is red
+  const kindOf=h=>{
+    if(h==='S/No')return 'sno'; if(h==='RECON STATUS')return 'status'; if(h==='LOCATION CHECK')return 'locchk';
+    if(/^FAR_Location/.test(h))return 'farloc';
+    if(/^FAR_(Total Acquisition|Total Depreciation|NBV)$/.test(h))return 'money';
+    if(h==='FAR_Acquisition Date')return 'date';
+    if(/^PV_/.test(h))return 'pv'; if(/^FAR_/.test(h))return 'far'; return 'text';};
+  const setup=ws=>{ws.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,paperSize:9};};
+
+  const sum=wb.addWorksheet('SUMMARY',{views:[{showGridLines:false}]}); setup(sum); sum.properties.tabColor={argb:argb(C.blue)};
+
+  /* Columns with no data on ANY sheet are hidden (not deleted), the same columns on every sheet, so headers stay aligned. */
+  const KEEP=new Set(['S/No','RECON STATUS','LOCATION CHECK','FAR_Fixed Asset Number','FAR_Product Name','PV_Barcode','PV_Location Name']), hasData={}, hiddenCols=[];
+  spec.sheets.forEach(S=>S.hdr.forEach((h,i)=>{if(S.rows.some(r=>r[i]!==undefined&&r[i]!==null&&String(r[i]).trim()!==''))hasData[h]=true;}));
+
+  /* ── data sheets ── */
+  spec.sheets.forEach(S=>{
+    const ws=wb.addWorksheet(S.name.slice(0,31),{views:[{showGridLines:false}]}); setup(ws);
+    ws.pageSetup.printTitlesRow='1:1'; ws.properties.tabColor={argb:argb(TAB[S.kind]||C.blue)};
+    const kinds=S.hdr.map(kindOf), iLC=kinds.indexOf('locchk'), iPL=S.hdr.indexOf('PV_Location Name');
+    /* headers: one height, one alignment on every sheet */
+    S.hdr.forEach((h,i)=>{
+      const k=kinds[i], c=ws.getCell(1,i+1); c.border=box; c.alignment={horizontal:'center',vertical:'middle',wrapText:true};
+      let f=fill(C.blue), font={name:FONT,size:11,bold:true,color:{argb:'FFFFFFFF'}}, val=h;
+      if(k==='sno'||k==='status'){f=fill(C.grey);}
+      else if(k==='locchk'){f=fill(C.orange);}
+      else if(k==='farloc'){f=fill(C.amber);font={name:FONT,size:11,bold:true,color:{argb:'FF7F6000'}};val=pvRich(h,font);}
+      else if(k==='pv'){f=fill(C.pvTint);font={name:FONT,size:11,bold:true,color:{argb:argb(C.red)}};}
+      c.value=val; c.fill=f; c.font=font;
+    });
+    ws.getRow(1).height=36;
+    /* body */
+    S.rows.forEach((row,ri)=>{
+      const R=ri+2, flag=iLC>=0?row[iLC]:'';
+      S.hdr.forEach((h,i)=>{
+        const k=kinds[i], c=ws.getCell(R,i+1); let v=row[i]; if(v===undefined||v===null||v==='')v=null;
+        if(k==='date'&&v!==null){const d=new Date(String(v).slice(0,10)+'T00:00:00Z'); if(!isNaN(d))v=d;}
+        if(k==='money'&&v!==null&&typeof v!=='number'){const n=Number(v); if(!isNaN(n))v=n;}
+        let font={name:FONT,size:11}, fl=(ri%2)?fill(C.band):null, al={vertical:'middle',horizontal:'left',indent:1}, nf=NF.text;
+        if(k==='sno'){al.horizontal='center';al.indent=0;nf='0';}
+        else if(k==='money'){al.horizontal='right';al.indent=1;nf=NF.money;}
+        else if(k==='date'){al.horizontal='center';al.indent=0;nf=NF.date;}
+        else if(k==='pv'){font.color={argb:argb(C.red)}; if(h==='PV_Location Name'&&flag===RCC_LF.cross)fl=fill(C.peach);}
+        else if(k==='status'){const st=STATUS[v]; al.horizontal='center'; al.indent=0; font.bold=true; if(st){fl=fill(st.fill);font.color={argb:'FF'+st.color};}}
+        else if(k==='farloc'){
+          if(flag===RCC_LF.pv){fl=fill(C.amber);font.bold=true;font.color={argb:argb(C.red)};}           // value came from the PV
+          else if(flag===RCC_LF.cross){fl=fill(C.peach);font.bold=true;font.color={argb:argb(C.orange)};}  // FAR says one place, PV found it in another
+        }
+        else if(k==='locchk'){
+          al.horizontal='center'; al.indent=0; font.bold=true;
+          if(v===RCC_LF.cross){fl=fill(C.peach);font.color={argb:argb(C.orange)};}
+          else if(v===RCC_LF.pv){fl=fill(C.amber);font.color={argb:argb(C.red)};}
+          else if(v===RCC_LF.same){font.bold=false;font.color={argb:argb(C.green)};}
+        }
+        c.value=v; c.font=font; c.alignment=al; c.numFmt=nf; c.border=box; if(fl)c.fill=fl;
+      });
+    });
+    if(!S.rows.length){const c=ws.getCell(2,1);c.value='No rows.';c.font={name:FONT,size:11,italic:true,color:{argb:'FF595959'}};}
+    /* widths */
+    const L=v=>v instanceof Date?11:String(v==null?'':v).length;
+    S.hdr.forEach((h,i)=>{
+      const k=kinds[i]; let w=Math.max(0,...S.rows.slice(0,300).map(r=>L(r[i]))); const hw=Math.max(...String(h).split(/[\s/_]+/).map(x=>x.length))*1.2+3;
+      if(k==='sno')w=7; else if(k==='money')w=17; else if(k==='date')w=14; else if(k==='status')w=21; else if(k==='locchk')w=25; else if(k==='farloc')w=Math.min(38,Math.max(24,w+2));
+      else w=Math.min(h==='PV_Notes'?42:40,Math.max(11,w+2));
+      ws.getColumn(i+1).width=Math.max(w,hw);
+      if(!hasData[h]&&!KEEP.has(h)&&/^(FAR_|PV_)/.test(h)){ws.getColumn(i+1).hidden=true;if(!hiddenCols.includes(h))hiddenCols.push(h);}
+    });
+    ws.views=[{state:'frozen',xSplit:S.kind==='surplus'?2:3,ySplit:1,showGridLines:false}];
+    ws.autoFilter={from:{row:1,column:1},to:{row:Math.max(2,S.rows.length+1),column:S.hdr.length}};
+  });
+
+  /* ── SUMMARY (live formulas on the FAR sheet, so it follows any edit) ── */
+  const FS=spec.sheets.find(s=>s.name==='FAR'), fh=FS.hdr, fk=n=>fh.indexOf(n)+1, stL=colL(fk('RECON STATUS')), lcL=colL(fk('LOCATION CHECK'));
+  const mL={acq:colL(fk('FAR_Total Acquisition')),dep:colL(fk('FAR_Total Depreciation')),nbv:colL(fk('FAR_NBV'))};
+  const iSt=fk('RECON STATUS')-1, iLC=fk('LOCATION CHECK')-1, num=x=>typeof x==='number'?x:0;
+  [30,16,26,28,24].forEach((w,i)=>sum.getColumn(i+1).width=w);
+  let r=1;
+  sum.getCell(r,1).value=spec.title; sum.getCell(r,1).font={name:FONT,bold:true,size:16,color:{argb:argb(C.blue)}}; r++;
+  (spec.subs||[]).forEach(s=>{sum.getCell(r,1).value=pvRich(s,{name:FONT,size:10,color:{argb:'FF595959'}});sum.getCell(r,1).font={name:FONT,size:10,color:{argb:'FF595959'}};r++;}); r++;
+  const SEG=[['STATUS',C.grey,'E7E6E6'],['UNITS',C.blue,'DCE6F1'],['COST (₦)','2E7D32','DDEFDD'],['ACCUMULATED DEPRECIATION (₦)',C.orange,'FBE5D6'],['NET BOOK VALUE — NBV (₦)','6A3D9A','E8DDF2']];
+  const HD=['Row Labels','Count of RECON STATUS','Sum of FAR_Total Acquisition','Sum of FAR_Total Depreciation','Sum of FAR_NBV'];
+  SEG.forEach((s,i)=>{const c=sum.getCell(r,i+1);c.value=s[0];c.fill=fill(s[1]);c.font={name:FONT,bold:true,size:10,color:{argb:'FFFFFFFF'}};c.alignment={horizontal:'center',vertical:'middle',wrapText:true};c.border=box;}); sum.getRow(r).height=30; r++;
+  SEG.forEach((s,i)=>{const c=sum.getCell(r,i+1);c.value=HD[i];c.fill=fill(s[2]);c.font={name:FONT,bold:true,size:11,color:{argb:'FF262626'}};c.alignment={horizontal:'center',vertical:'middle',wrapText:true};c.border=box;}); sum.getRow(r).height=34; r++;
+  const first=r, order=['MATCHED','PROBABLE (REVIEW)','FAR UNMATCHED','NOT YET VERIFIED','SURPLUS PV'], tot={n:0,acq:0,dep:0,nbv:0};
+  order.forEach(st=>{
+    const rows=FS.rows.filter(x=>x[iSt]===st); if(!rows.length)return;
+    const s={n:rows.length,acq:0,dep:0,nbv:0}; rows.forEach(x=>{s.acq+=num(x[fk('FAR_Total Acquisition')-1]);s.dep+=num(x[fk('FAR_Total Depreciation')-1]);s.nbv+=num(x[fk('FAR_NBV')-1]);});
+    const sc=STATUS[st]||{fill:'FFFFFF',color:'262626'}, a=sum.getCell(r,1);
+    a.value=st; a.fill=fill(sc.fill); a.font={name:FONT,bold:true,size:11,color:{argb:'FF'+sc.color}}; a.border=box; a.alignment={vertical:'middle'};
+    const put=(col,formula,result,nf)=>{const c=sum.getCell(r,col);c.value={formula,result};c.numFmt=nf;c.border=box;c.font={name:FONT,size:11};c.alignment={horizontal:'right',vertical:'middle'};};
+    put(2,`COUNTIF(FAR!$${stL}:$${stL},$A${r})`,s.n,NF.int);
+    put(3,`SUMIF(FAR!$${stL}:$${stL},$A${r},FAR!$${mL.acq}:$${mL.acq})`,s.acq,NF.moneyDash);
+    put(4,`SUMIF(FAR!$${stL}:$${stL},$A${r},FAR!$${mL.dep}:$${mL.dep})`,s.dep,NF.moneyDash);
+    put(5,`SUMIF(FAR!$${stL}:$${stL},$A${r},FAR!$${mL.nbv}:$${mL.nbv})`,s.nbv,NF.moneyDash);
+    tot.n+=s.n;tot.acq+=s.acq;tot.dep+=s.dep;tot.nbv+=s.nbv; r++;
+  });
+  const last=r-1, gt=[['Grand Total',null,null],[null,tot.n,NF.int],[null,tot.acq,NF.moneyDash],[null,tot.dep,NF.moneyDash],[null,tot.nbv,NF.moneyDash]];
+  gt.forEach((g,i)=>{const c=sum.getCell(r,i+1);
+    c.value=i===0?'Grand Total':{formula:`SUM(${colL(i+1)}${first}:${colL(i+1)}${last})`,result:g[1]};
+    c.numFmt=i===0?'@':g[2]; c.font={name:FONT,bold:true,size:11}; c.fill=fill(C.tot); c.border={...box,top:{style:'medium',color:{argb:argb(C.blue)}}}; c.alignment={horizontal:i===0?'left':'right',vertical:'middle'};}); r+=2;
+  /* location check */
+  [['Location check',C.orange],['Count of rows',C.orange],['What it means',C.orange]].forEach((h,i)=>{
+    if(i===2)sum.mergeCells(r,3,r,5); const c=sum.getCell(r,i+1);c.value=h[0];c.fill=fill(h[1]);c.font={name:FONT,bold:true,size:11,color:{argb:'FFFFFFFF'}};c.alignment={horizontal:'center',vertical:'middle'};c.border=box;});
+  [3,4,5].forEach(cc=>sum.getCell(r,cc).border=box); r++;
+  const LC=[[RCC_LF.cross,'A matched item was found in a different location from the one the FAR records.','C55A11','FBE5D6'],
+            [RCC_LF.pv,'The FAR has no location for the line, so the location shown is the PV location.',C.red,'FFF2CC'],
+            [RCC_LF.same,'FAR and PV agree on the location.',C.green,null]];
+  LC.forEach(l=>{
+    const n=FS.rows.filter(x=>x[iLC]===l[0]).length, a=sum.getCell(r,1), b=sum.getCell(r,2), d=sum.getCell(r,3);
+    a.value=pvRich(l[0],{name:FONT,bold:true,size:11,color:{argb:'FF'+l[2]}}); a.font={name:FONT,bold:true,size:11,color:{argb:'FF'+l[2]}}; if(l[3])a.fill=fill(l[3]); a.border=box; a.alignment={vertical:'middle'};
+    b.value={formula:`COUNTIF(FAR!$${lcL}:$${lcL},$A${r})`,result:n}; b.numFmt=NF.int; b.font={name:FONT,size:11}; b.border=box; b.alignment={horizontal:'right',vertical:'middle'};
+    sum.mergeCells(r,3,r,5); d.value=pvRich(l[1],{name:FONT,size:11}); d.font={name:FONT,size:11}; d.alignment={wrapText:true,vertical:'middle',indent:1}; [3,4,5].forEach(cc=>sum.getCell(r,cc).border=box);
+    sum.getRow(r).height=32; r++;});
+  r++;
+  /* how to read */
+  const note=(t,o={})=>{sum.mergeCells(r,1,r,5);const c=sum.getCell(r,1);const f={name:FONT,size:o.size||11,bold:!!o.bold,color:{argb:'FF'+(o.color||'262626')}};c.value=o.bold?t:pvRich(t,f);c.font=f;c.alignment={wrapText:true,vertical:'top'};sum.getRow(r).height=Math.max(18,Math.ceil(t.length/110)*16);r++;};
+  note('How to read this report',{bold:true,color:C.blue,size:12});
+  note('Blue headings are FAR (Fixed Asset Register) data. Red text is PV (physical verification) data captured in the field.');
+  note('RECON STATUS colours: green = MATCHED, amber = PROBABLE (REVIEW, awaiting a decision), red = FAR UNMATCHED (not found), orange = NOT YET VERIFIED (location not yet covered), red-tinted = SURPLUS PV (found in the field, not on the FAR).');
+  note('LOCATION CHECK flags where the PV location and the FAR location do not line up; the highlighted location cells show the two places side by side.');
+  if(hiddenCols.length)note('Columns with no data in this report are hidden, not deleted: '+hiddenCols.map(h=>h.replace(/^(FAR_|PV_)/,m=>m)).join(', ')+'. To show them, select the columns either side and choose Unhide.');
+  r++; sum.getCell(r,1).value='Contents'; sum.getCell(r,1).font={name:FONT,bold:true,size:12,color:{argb:argb(C.blue)}}; r++;
+  spec.sheets.forEach(S=>{const c=sum.getCell(r,1);const nm=S.name.slice(0,31);c.value={text:nm,hyperlink:`#'${nm}'!A1`};c.font={name:FONT,size:11,underline:true,color:{argb:/PV/.test(nm)?argb(C.red):'FF0563C1'}};sum.getCell(r,2).value=S.rows.length+' rows';sum.getCell(r,2).font={name:FONT,size:10,color:{argb:'FF595959'}};r++;});
+  return await wb.xlsx.writeBuffer();
+}
+/* ── END CLIENT REPORT BUILDER ───────────────────────────────────────────────── */
+
+/* Client report: SUMMARY / FAR / MATCHED / FAR UNMATCHED / SURPLUS PV, same layout the clients already receive — now styled like the Management report.
+   FAR, MATCHED, PROBABLE and FAR UNMATCHED share one identical column set (aligned headers); SURPLUS PV carries the PV columns only. */
 async function rcExportXLSX(){
   if(RC.busy||!RC.runId)return;rcBusy(true,'Building Excel report…');
   try{
@@ -5757,7 +5917,7 @@ async function rcExportXLSX(){
     const byBc=new Map(assets.map(a=>[String(a.barcode),a])),cfLabels=[];
     const cfOf=a=>{const defs=resolveCFFor(a.project_id)||[],cf=_parseCF(a),o={};defs.forEach(d=>{const l=d.label||d.key;if(!cfLabels.includes(l))cfLabels.push(l);o[l]=cf[d.key];});return o;};
     const pvInfo=new Map();assets.forEach(a=>pvInfo.set(String(a.barcode),cfOf(a)));
-    const lm=rcLocMap(),run=RC.runs.find(r=>r.id===RC.runId)||{},S=run.summary||{},BS=S.by_status||{};
+    const lm=rcLocMap(),run=RC.runs.find(r=>r.id===RC.runId)||{};
     const STAT={matched:'MATCHED',review:'PROBABLE (REVIEW)',missing:'FAR UNMATCHED',not_yet_verified:'NOT YET VERIFIED',surplus:'SURPLUS PV',matched_discrepancy:'MATCHED'};
     const farH=['FAR_Class','FAR_Fixed Asset Number','FAR_Fixed Asset Number 2','FAR_Fixed Asset Category','FAR_Name','FAR_Product Name','FAR_Serial/Reg No','FAR_Engine No','FAR_Chassis No','FAR_Acquisition Date','FAR_Total Acquisition','FAR_Total Depreciation','FAR_NBV','FAR_Location (from PV where FAR has none)'];
     const pvH=['PV_Barcode','PV_Product Name','PV_Notes','PV_Asset Category','PV_Asset Type','PV_Location Name','PV_Department','PV_Custodian','PV_Serial/Reg Number','PV_Condition','PV_Approval Status',...cfLabels.map(l=>'PV_'+l)];
@@ -5767,26 +5927,17 @@ async function rcExportXLSX(){
       return [r.barcode,r.pv_name,r.pv_notes||(a&&a.notes),a&&a.category,a&&a.sub_category,r.pv_location,r.pv_department,r.pv_custodian,a&&a.serial,a&&a.condition,r.pv_approval,...cfLabels.map(l=>cf[l])];};
     const recs=RC.results.map(r=>({r,f:r.far_record_id?RC.farById[r.far_record_id]:null}));
     const farLines=recs.filter(x=>x.f).sort((a,b)=>a.f.row_no-b.f.row_no),surplus=recs.filter(x=>!x.f).sort((a,b)=>String(a.r.barcode).localeCompare(String(b.r.barcode),'en',{numeric:true}));
-    const sheet=(list,withStatus)=>{const hdr=['S/No',...farH,'RECON STATUS',...pvH];const rows=[hdr];list.forEach((x,i)=>rows.push([i+1,...farRow(x.f,x.r),STAT[x.r.outcome]||x.r.outcome,...pvRow(x.r)]));return rows;};
-    const mk=rows=>{const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=rows[0].map((h,i)=>({wch:Math.min(40,Math.max(10,...rows.slice(0,200).map(r=>String(r[i]==null?'':r[i]).length)))}));ws['!freeze']={xSplit:0,ySplit:1};return ws;};
-    const wb=XLSX.utils.book_new(),nr=(b,k)=>b&&b[k]!==undefined?b[k]:0;
-    const sumRows=[['Row Labels','Count of RECON STATUS','Sum of FAR_Total Acquisition','Sum of FAR_Total Depreciation','Sum of FAR_NBV']];
-    const addS=(l,b,v)=>{if(b&&b.count)sumRows.push([l,b.count,v?b.cost:'',v?b.dep:'',v?b.nbv:'']);};
-    addS('MATCHED',BS.matched,1);addS('PROBABLE (REVIEW)',BS.review,1);
-    const um=recs.filter(x=>x.r.outcome==='missing'),ny=recs.filter(x=>x.r.outcome==='not_yet_verified'),sm=l=>l.reduce((a,x)=>[a[0]+(x.f.cost||0),a[1]+(x.f.depreciation||0),a[2]+(x.f.nbv||0)],[0,0,0]);
-    if(um.length)sumRows.push(['FAR UNMATCHED',um.length,...sm(um)]);if(ny.length)sumRows.push(['NOT YET VERIFIED',ny.length,...sm(ny)]);
-    addS('SURPLUS PV',BS.surplus,0);
-    sumRows.push(['Grand Total',recs.length,'','','']);
-    sumRows.push([]);sumRows.push(['Project',(rcProj()||{}).name||'']);sumRows.push(['FAR snapshot',(RC.snap||{}).name||'']);sumRows.push(['Run (interim)',new Date(run.created_at).toLocaleString()]);
-    wb.SheetNames.push('SUMMARY');wb.Sheets.SUMMARY=mk(sumRows);
-    const add=(name,list)=>{wb.SheetNames.push(name);wb.Sheets[name]=mk(sheet(list));};
-    add('FAR',[...farLines,...surplus]);
-    add('MATCHED',farLines.filter(x=>x.r.outcome==='matched'||x.r.outcome==='matched_discrepancy'));
-    if(recs.some(x=>x.r.outcome==='review'))add('PROBABLE (REVIEW)',farLines.filter(x=>x.r.outcome==='review'));
-    add('FAR UNMATCHED',farLines.filter(x=>x.r.outcome==='missing'||x.r.outcome==='not_yet_verified'));
-    add('SURPLUS PV',surplus);
+    const hdr=['S/No',...farH,'LOCATION CHECK','RECON STATUS',...pvH];
+    const mk=(name,kind,list)=>({name,kind,hdr,rows:list.map((x,i)=>[i+1,...farRow(x.f,x.r),rcLocFlag(x.f,x.r),STAT[x.r.outcome]||x.r.outcome,...pvRow(x.r)])});
+    const sheets=[mk('FAR','far',[...farLines,...surplus]),mk('MATCHED','matched',farLines.filter(x=>x.r.outcome==='matched'||x.r.outcome==='matched_discrepancy'))];
+    if(recs.some(x=>x.r.outcome==='review'))sheets.push(mk('PROBABLE (REVIEW)','review',farLines.filter(x=>x.r.outcome==='review')));
+    sheets.push(mk('FAR UNMATCHED','unmatched',farLines.filter(x=>x.r.outcome==='missing'||x.r.outcome==='not_yet_verified')));
+    sheets.push({name:'SURPLUS PV',kind:'surplus',hdr:['RECON STATUS',...pvH],rows:surplus.map(x=>[STAT[x.r.outcome]||x.r.outcome,...pvRow(x.r)])});
+    const off=run.locked&&run.run_type==='final';
+    const spec={title:'FAR Reconciliation — Client Report',subs:['Project: '+((rcProj()||{}).name||''),'FAR snapshot: '+((RC.snap||{}).name||''),`Run (${off?'official':'interim'}): `+(run.created_at?new Date(run.created_at).toLocaleString():'')],sheets};
+    await rcLoadLib('exceljs',()=>typeof ExcelJS!=='undefined');
     const pn=((rcProj()||{}).name||'project').replace(/[^a-z0-9]+/gi,'_');
-    XLSX.writeFile(wb,`FAR_Reconciliation_${pn}_${rcStamp()}.xlsx`);
+    rcSave(await rcMakeClientXlsx(spec,ExcelJS),`FAR_Reconciliation_${pn}_${rcStamp()}.xlsx`,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     rcBusy(false);toast('✅ Excel report downloaded','ok');
   }catch(e){rcBusy(false);toast('Export failed: '+rcMsg(e),'err');}
 }
@@ -5812,6 +5963,9 @@ function rcRenderGuide(){
   const el=document.getElementById('rc-guide');if(!el)return;
   if(!RC.snap){el.innerHTML='<div style="font-size:12px;color:var(--text3);">Commit a FAR first. The Guide switches itself on for field officers as soon as a FAR is saved.</div>';return;}
   const g=RC.guide,on=g&&g.enabled!==false,offRun=g&&g.run_id?RC.runs.find(r=>r.id===g.run_id):null,run=RC.runs.find(r=>r.id===RC.runId);
+  if(!rcAdminOnly()){   // Sub-Admin: status only
+    el.innerHTML=`<div style="font-size:12px;color:var(--text2);line-height:1.7;">The Field Guide is managed by an Admin. ${g&&g.field_lines?`It is <b>${on?'ON':'OFF'}</b> for field officers (${rcFmt(g.field_lines)} FAR lines).`:'It has not been created yet.'} ${offRun?`<br><b>✅ Official result</b>: the run of ${new Date(offRun.created_at).toLocaleString()} is locked and shown to field officers.`:'<br>No official result yet. An Admin makes a run Official when the reconciliation is complete.'}</div>`;return;
+  }
   let h=`<div style="font-size:12px;color:var(--text2);margin-bottom:12px;">The Guide is <b>automatic</b>. Officers assigned to this project see a <b>Guide</b> tab in the Field App showing what the FAR expects versus what has been seen, worked out live on their phones from the captures (including their own unsynced ones). It is only an estimate: it never changes your reconciliation, and it never includes NBV or cost.</div>`;
   if(!g||!g.field_lines){
     h+=`<div style="padding:10px 14px;border:2px solid #b9770e;border-radius:10px;font-size:12px;margin-bottom:10px;">⚠ The field copy of this FAR has not been created, so officers cannot see the Guide yet.</div><button class="btn-p act-btn" onclick="rcRebuildFieldCopy()">Create field copy now</button>`;
@@ -5844,6 +5998,7 @@ async function rcSaveRecent(){
   try{await rcGuidePatch({recent_days:days});RC.guide.recent_days=days;toast('Saved','ok');}catch(e){toast('Not saved: '+rcMsg(e),'err');}
 }
 async function rcMarkOfficial(){
+  if(rcDenied('make a run the Official result'))return;
   if(RC.busy||!RC.runId||!RC.results.length){toast('Open a saved run first','err');return;}
   const run=RC.runs.find(r=>r.id===RC.runId);
   if(!confirm(`Make the run of ${new Date(run.created_at).toLocaleString()} the OFFICIAL result?\n\nIt will be locked (no more accept/reject) and field officers will see it instead of their live estimate.`))return;
@@ -5863,6 +6018,7 @@ async function rcMarkOfficial(){
   }catch(e){rcBusy(false);toast('Not changed: '+rcMsg(e),'err');}
 }
 async function rcRemoveOfficial(){
+  if(rcDenied('remove the Official status'))return;
   if(!RC.guide||!RC.guide.run_id)return;
   if(!confirm('Remove the official status? The run unlocks, and field officers go back to their live estimate.'))return;
   try{
@@ -6573,7 +6729,7 @@ const ROLE_DEFS={
   admin:      {label:'Admin',      emoji:'👑', badge:'br', desc:'Full access — config, users, reports, ERP'},
   super_owner:{label:'Super Owner',emoji:'⭐', badge:'ba', desc:'Platform-level — manage all tenants and modules'},
 };
-const SUB_ADMIN_BLOCKED=['setup','users','erp','database','recon'];
+const SUB_ADMIN_BLOCKED=['setup','users','erp','database'];   // FAR Reconciliation is open to Sub-Admin (run and review); see rcAdminOnly() for what stays Admin-only
 
 // ── Tenancy scope helpers ──────────────────────────────────
 // Super Owner sees everything. Admin sees own company + its sub-companies.
