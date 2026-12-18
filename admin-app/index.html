@@ -330,7 +330,7 @@ select.fi{appearance:none;cursor:pointer;}.fr{display:grid;grid-template-columns
 #conn-badge{font-family:var(--fh);font-size:10px;padding:3px 9px;border-radius:5px;font-weight:900;letter-spacing:.5px;}
 </style>
   <!-- SheetJS for Excel/CSV import & export -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" onerror="(function(){var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';document.head.appendChild(s);console.warn('SheetJS 0.20.3 failed to load - using fallback 0.18.5');})()"></script>
   <!-- Paystack Inline JS -->
   <script src="https://js.paystack.co/v1/inline.js"></script>
 
@@ -1715,13 +1715,9 @@ insert into companies (id, name, industry) values
   ('co-main', 'Main Company', 'General')
 on conflict do nothing;
 
--- 9. SEED DEFAULT USERS
-insert into users (username, password_hash, name, role, company_id)
-values ('admin', 'admin123', 'System Administrator', 'admin', 'co-main')
-on conflict do nothing;
-insert into users (username, password_hash, name, role, company_id)
-values ('field.officer', 'field123', 'Field Officer', 'field', 'co-main')
-on conflict do nothing;
+-- 9. USERS: no default accounts are seeded (security).
+-- Create your first Super Owner through the app's secure setup / atp-set-password flow,
+-- never with a plain-text password inserted by SQL.
 
 -- 10. SEED SUPER OWNER (run once — change password immediately after)
 insert into users (username, password_hash, name, role, company_id, is_first_login)
@@ -1940,10 +1936,10 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...';</div>
 const APP_VERSION = {
   major: 2,
   minor: 1,
-  build: '2026.12.17',
+  build: '2026.12.18',
   label: 'Multi-Tenant SaaS',
-  releaseDate: '2026-12-17',
-  changes: 'Full-register paging (no 1,000-row cap) · incomplete-data warning · backup guard · styled client Excel report with location check',
+  releaseDate: '2026-12-18',
+  changes: 'Security release: all user text escaped on screen (stored-XSS fix) · photo retake uses session + reports failures · demo logins removed · SheetJS upgraded',
 };
 const APP_VERSION_STR = `v${APP_VERSION.major}.${APP_VERSION.minor} · Build ${APP_VERSION.build} · ${APP_VERSION.label}`;
 
@@ -1983,6 +1979,12 @@ let LICENCE_GATE_ACTIVE = false;// true = navigation locked to Database Setup on
 // SUPABASE CONFIG — same keys as field.html
 // ══════════════════════════════════════════════════════
 const SUPABASE_URL = 'https://olcteqqdiycrwiveytbp.supabase.co';
+// ── HTML-safety helpers (added: stored-XSS fix) ─────────────────────────────
+// escHtml: for text/attribute values placed into HTML.  escJsAttr: for values placed inside
+// an inline handler such as onclick="fn('...')" (JS-string escape first, then HTML escape).
+function escHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function escJsAttr(s){return escHtml(String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/[\r\n]+/g,' '));}
+function safeUrl(u){u=String(u==null?'':u).trim();return /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,|blob:)/i.test(u)?escHtml(u):'';}
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9sY3RlcXFkaXljcndpdmV5dGJwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM0NTA0ODMsImV4cCI6MjA5OTAyNjQ4M30.QgRXNTWhOBai0NF-UxmItQfy7-vUmFEAaz6DYC_ld04';
 const CONFIGURED = SUPABASE_URL !== 'YOUR_SUPABASE_URL';
 let sbSession=null; // real Supabase Auth session, set after atp-login succeeds
@@ -2606,18 +2608,18 @@ function checkLicenceGate(){
     && !isExpiredSaaS && (new Date(co.access_expiry) - now) < 30*msPerDay;
 
   if(isArchived){
-    applyHardLock(`🗄 <strong>Company Archived</strong> — <em>${co.name}</em> has been archived.
+    applyHardLock(`🗄 <strong>Company Archived</strong> — <em>${escHtml(co.name)}</em> has been archived.
       All data is preserved. Contact <strong>Skyrit Technologies</strong> to restore access.`);
     return;
   }
   if(isExpiredSaaS){
     const expDate = new Date(co.access_expiry).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
-    applyHardLock(`⛔ <strong>Subscription Expired</strong> — <em>${co.name}</em>'s subscription expired on
+    applyHardLock(`⛔ <strong>Subscription Expired</strong> — <em>${escHtml(co.name)}</em>'s subscription expired on
       <strong>${expDate}</strong>. Contact <strong>Skyrit Technologies</strong> to renew.`);
     return;
   }
   if(isSuspended){
-    applyHardLock(`🔒 <strong>Account Suspended</strong> — <em>${co.name}</em> has been suspended by the platform administrator.
+    applyHardLock(`🔒 <strong>Account Suspended</strong> — <em>${escHtml(co.name)}</em> has been suspended by the platform administrator.
       Contact <strong>Skyrit Technologies</strong> to reactivate.`);
     return;
   }
@@ -2860,7 +2862,7 @@ let DEPARTMENTS=['Executive / Management','Finance & Accounts','Information Tech
 let STATUS_OPTIONS=['Active','Maintenance','Disposed','Unverified'];
 let CONDITION_OPTIONS=['Excellent','Good','Fair','Poor'];
 
-const DEMO_ADMINS=[{username:'admin',password:'admin123',name:'System Administrator',role:'admin'}];
+const DEMO_ADMINS=[]; // demo logins removed (security): a configured production build never uses demo mode
 
 
 // ══════════════════════════════════════════════════════
@@ -2929,7 +2931,7 @@ function populateWorkspaceSelector(){
   const scoped=getScopedCompanies();
   sel.innerHTML=scoped.map(c=>{
     const indent=c.parent_id?'&nbsp;&nbsp;↳ ':'';
-    return `<option value="${c.id}" ${c.id===activeCompanyId?'selected':''}>${indent}${c.name}</option>`;
+    return `<option value="${c.id}" ${c.id===activeCompanyId?'selected':''}>${indent}${escHtml(c.name)}</option>`;
   }).join('');
 }
 
@@ -2939,7 +2941,7 @@ function populateUsersCoFilter(){
   const scoped=getScopedCompanies();
   const label=isSuperOwner()?'All Companies':'All My Companies';
   sel.innerHTML=`<option value="">${label}</option>`+
-    scoped.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
+    scoped.map(c=>`<option value="${c.id}">${escHtml(c.name)}</option>`).join('');
 }
 
 
@@ -3140,7 +3142,7 @@ function renderCompanies(){
       <div style="background:var(--surf2);border:1px solid var(--border);border-left:3px solid ${color};border-radius:${depth?'9px':'12px'};padding:14px 16px;">
         <div style="display:flex;align-items:flex-start;gap:12px;">
           <div style="flex:1;min-width:0;">
-            <div style="font-size:13px;color:var(--text);font-weight:700;">${depth?'↳ ':''}${c.name}</div>
+            <div style="font-size:13px;color:var(--text);font-weight:700;">${depth?'↳ ':''}${escHtml(c.name)}</div>
             <div style="font-size:10px;color:var(--text3);margin-top:3px;">${metaLine}</div>
             ${contactLine?`<div style="font-size:10px;color:var(--text3);margin-top:2px;opacity:.8;">${contactLine}</div>`:''}
           </div>
@@ -3167,7 +3169,7 @@ function renderCompanies(){
     const uc=allUsers.filter(u=>u.company_id===c.id).length;
     const color=INDUSTRY_COLORS[c.industry]||'var(--acc5)';
     return `<div class="kpi" style="border-left:3px solid ${color};cursor:pointer;" onclick="switchWorkspace('${c.id}');show('dashboard')">
-      <div style="font-size:11px;color:var(--text);font-weight:700;margin-bottom:4px;">${c.name}</div>
+      <div style="font-size:11px;color:var(--text);font-weight:700;margin-bottom:4px;">${escHtml(c.name)}</div>
       <div style="font-size:10px;color:var(--text3);">${c.industry}</div>
       <div style="display:flex;gap:12px;margin-top:10px;">
         <div><div style="font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:800;color:${color};">${ac}</div><div style="font-size:9px;color:var(--text3);">assets</div></div>
@@ -3229,14 +3231,14 @@ function openAddCompany(){
       <div class="fg"><div class="fl">Parent Company <span style="font-size:10px;color:var(--text3);">(optional)</span></div>
         <select class="fi" id="co-parent">
           <option value="">— Standalone entity —</option>
-          ${getAddableParentOptions().map(c=>`<option value="${c.id}" ${c.id===(currentUser?.company_id)||''?'selected':''}>${c.name}</option>`).join('')}
+          ${getAddableParentOptions().map(c=>`<option value="${c.id}" ${c.id===(currentUser?.company_id)||''?'selected':''}>${escHtml(c.name)}</option>`).join('')}
         </select></div>
 
       <div class="fg"><div class="fl">Starting Taxonomy</div>
         <select class="fi" id="co-template">
           <option value="industry">Industry default (recommended)</option>
           <option value="blank">Start blank</option>
-          ${activeCompanyId?`<option value="copy">Copy from: ${activeCompany?activeCompany.name:''}</option>`:''}
+          ${activeCompanyId?`<option value="copy">Copy from: ${activeCompany?escHtml(activeCompany.name):''}</option>`:''}
         </select></div>
     </div>
 
@@ -3331,29 +3333,29 @@ async function editCompany(id){
   const industryOpts=[...Object.keys(INDUSTRY_TEMPLATES),'Oil & Gas','Education','Government','Financial Services','Hospitality','Logistics','Real Estate','Telecommunications','NGO','Other'].map(i=>`<option ${i===c.industry?'selected':''}>${i}</option>`).join('');
   const currencyOpts=['NGN','USD','GBP','EUR','GHS','KES','ZAR','OTHER'].map(cur=>`<option value="${cur}" ${cur===(c.currency||'NGN')?'selected':''}>${cur}</option>`).join('');
   const fyOpts=['December','March','June','September'].map(m=>`<option ${m===(c.fy_end||'December')?'selected':''}>${m}</option>`).join('');
-  openModal(`<div class="modal-ttl">Edit — ${c.name}</div>
+  openModal(`<div class="modal-ttl">Edit — ${escHtml(c.name)}</div>
 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px;">
       <div class="fg" style="grid-column:1/-1"><div class="fl">Company Name</div>
-        <input class="fi" type="text" id="eco-name" value="${c.name||''}"></div>
+        <input class="fi" type="text" id="eco-name" value="${escHtml(c.name||'')}"></div>
 
       <div class="fg"><div class="fl">Industry</div>
         <select class="fi" id="eco-industry">${industryOpts}</select></div>
 
       <div class="fg"><div class="fl">Registration Number</div>
-        <input class="fi" type="text" id="eco-regno" value="${c.reg_number||''}"></div>
+        <input class="fi" type="text" id="eco-regno" value="${escHtml(c.reg_number||'')}"></div>
 
       <div class="fg"><div class="fl">Contact Person</div>
-        <input class="fi" type="text" id="eco-contact" value="${c.contact_person||''}"></div>
+        <input class="fi" type="text" id="eco-contact" value="${escHtml(c.contact_person||'')}"></div>
 
       <div class="fg"><div class="fl">Contact Email</div>
-        <input class="fi" type="email" id="eco-email" value="${c.contact_email||''}"></div>
+        <input class="fi" type="email" id="eco-email" value="${escHtml(c.contact_email||'')}"></div>
 
       <div class="fg"><div class="fl">Contact Phone</div>
-        <input class="fi" type="text" id="eco-phone" value="${c.contact_phone||''}"></div>
+        <input class="fi" type="text" id="eco-phone" value="${escHtml(c.contact_phone||'')}"></div>
 
       <div class="fg" style="grid-column:1/-1"><div class="fl">Address</div>
-        <input class="fi" type="text" id="eco-address" value="${c.address||''}"></div>
+        <input class="fi" type="text" id="eco-address" value="${escHtml(c.address||'')}"></div>
 
       <div class="fg"><div class="fl">Base Currency</div>
         <select class="fi" id="eco-currency">${currencyOpts}</select></div>
@@ -3802,10 +3804,10 @@ async function checkExpiryNotifications(){
         expiring.forEach(c=>{
           const days=Math.ceil((new Date(c.access_expiry)-now)/(24*60*60*1000));
           const urgent=days<=7;
-          rows+=`<div class="so-expiry-row">${c.name}<span class="so-expiry-days${urgent?' urgent':''}">${days} day${days===1?'':'s'} left &mdash; ${new Date(c.access_expiry).toLocaleDateString('en-GB')}</span></div>`;
+          rows+=`<div class="so-expiry-row">${escHtml(c.name)}<span class="so-expiry-days${urgent?' urgent':''}">${days} day${days===1?'':'s'} left &mdash; ${new Date(c.access_expiry).toLocaleDateString('en-GB')}</span></div>`;
         });
         autoExpired.forEach(c=>{
-          rows+=`<div class="so-expiry-row" style="color:var(--acc3);">${c.name}<span class="so-expiry-days urgent">EXPIRED &mdash; auto-suspended</span></div>`;
+          rows+=`<div class="so-expiry-row" style="color:var(--acc3);">${escHtml(c.name)}<span class="so-expiry-days urgent">EXPIRED &mdash; auto-suspended</span></div>`;
         });
         const count=expiring.length+(autoExpired.length?` · ${autoExpired.length} just expired`:'');
         banner.innerHTML=`<div class="so-expiry-banner-ttl">⏰ Licence Expiry Alert — ${count} tenant(s) expiring within 30 days</div>${rows}`;
@@ -4985,7 +4987,7 @@ function rcReportModel(d,mode){
   B.push({k:'p',text:'Matched and unmatched assets for each asset group: units, cost, accumulated depreciation and NBV, with the share of each that is matched or unmatched.'});
   pair('1A Matched by Asset Group','1B Unmatched by Asset Group','1A','1B','asset group','Asset group',d.group);
   const zero=d.group.rows.filter(g=>g.units>=3&&g.matched===0&&g.probable===0);
-  if(zero.length) B.push({k:'p',text:'Observation: '+zero.map(g=>`${g.name} (${N(g.units)} assets, ₦${N(g.nbv)} NBV)`).join('; ')+' — nothing was matched. Categories like this are often non-physical (for example software or licences) and cannot be verified on site; confirm with the client before treating them as missing.'});
+  if(zero.length) B.push({k:'p',text:'Observation: '+zero.map(g=>`${escHtml(g.name)} (${N(g.units)} assets, ₦${N(g.nbv)} NBV)`).join('; ')+' — nothing was matched. Categories like this are often non-physical (for example software or licences) and cannot be verified on site; confirm with the client before treating them as missing.'});
   B.push({k:'h',level:1,text:'2. Match rate by region'});
   if(M.hasRegion||M.hasLocation){
     B.push({k:'p',text:'The same view by region'+(M.hasRegion?'.':' (the FAR carries a location, not a region, so locations are used).')});
@@ -6075,7 +6077,7 @@ function statusBadge(status){
   const BADGE_CLASSES=['ba','bm','bd','bu','bs','br'];
   const idx=STATUS_OPTIONS.indexOf(status);
   const cls=idx>=0?BADGE_CLASSES[idx%BADGE_CLASSES.length]:'bu';
-  return `<span class="badge ${cls}">${status||'—'}</span>`;
+  return `<span class="badge ${cls}">${escHtml(status||'—')}</span>`;
 }
 
 
@@ -6148,13 +6150,13 @@ async function refreshDash(){
   // Recent — scoped to workspace
   const tbody=document.getElementById('recent-tbody');
   tbody.innerHTML=wsAssets.slice(0,10).map(a=>`<tr>
-    <td style="color:var(--text);">${a.name}</td>
-    <td style="font-family:monospace;color:var(--acc);font-size:10px;">${a.barcode}</td>
-    <td style="color:var(--text2);">${a.location||'—'}</td>
-    <td style="color:var(--text2);">${a.department||'—'}</td>
-    <td style="color:var(--text2);">${a.custodian||'—'}</td>
+    <td style="color:var(--text);">${escHtml(a.name)}</td>
+    <td style="font-family:monospace;color:var(--acc);font-size:10px;">${escHtml(a.barcode)}</td>
+    <td style="color:var(--text2);">${escHtml(a.location||'—')}</td>
+    <td style="color:var(--text2);">${escHtml(a.department||'—')}</td>
+    <td style="color:var(--text2);">${escHtml(a.custodian||'—')}</td>
     <td>${statusBadge(a.status)}</td>
-    <td style="color:var(--text2);">${a.registered_by||'—'}</td>
+    <td style="color:var(--text2);">${escHtml(a.registered_by||'—')}</td>
     <td style="color:var(--text3);font-size:10px;">${a.created_at?new Date(a.created_at).toLocaleDateString('en-GB'):'—'}</td>
   </tr>`).join('');
 }
@@ -6205,7 +6207,7 @@ function renderAssets(){
   if(projSel&&allProjects.length){
     const curVal=projSel.value;
     projSel.innerHTML='<option value="">All Projects</option>'+
-      allProjects.filter(p=>p.status!=='archived').map(p=>`<option value="${p.id}"${p.id===curVal?' selected':''}>${p.name}</option>`).join('');
+      allProjects.filter(p=>p.status!=='archived').map(p=>`<option value="${p.id}"${p.id===curVal?' selected':''}>${escHtml(p.name)}</option>`).join('');
   }
 
   // Populate registered-by filter dropdown (from the company-scoped set, not the currently filtered subset)
@@ -6227,22 +6229,22 @@ function renderAssets(){
     var appBtn=canApprove&&apvS!=='approved'?'<button class="act-btn" style="padding:4px 8px;font-size:9px;background:rgba(0,153,107,.15);color:var(--acc4);border:1px solid rgba(0,153,107,.3);border-radius:8px;cursor:pointer;margin-left:3px;" data-id="'+a.id+'" onclick="approveAsset(this.dataset.id)">&#x2705;</button>':'';
     var rejBtn=canApprove&&apvS!=='rejected'?'<button class="act-btn" style="padding:4px 8px;font-size:9px;background:rgba(214,48,64,.1);color:var(--acc3);border:1px solid rgba(214,48,64,.25);border-radius:8px;cursor:pointer;margin-left:3px;" data-id="'+a.id+'" onclick="openRejectModal(this.dataset.id)">&#x274C;</button>':'';
     var projObj=a.project_id?allProjects.find(function(p){return p.id===a.project_id;}):null;
-    var projBadge=projObj?'<div style="font-size:9px;color:var(--acc5);margin-top:2px;">📁 '+projObj.name+'</div>':'';
-    var parentBadge=a.parent_barcode?'<div style="font-size:9px;color:var(--text3);margin-top:2px;">🔗 Part of '+a.parent_barcode+'</div>':'';
+    var projBadge=projObj?'<div style="font-size:9px;color:var(--acc5);margin-top:2px;">📁 '+escHtml(projObj.name)+'</div>':'';
+    var parentBadge=a.parent_barcode?'<div style="font-size:9px;color:var(--text3);margin-top:2px;">🔗 Part of '+escHtml(a.parent_barcode)+'</div>':'';
     return '<tr>'+
       '<td><input type="checkbox" class="asset-cb" data-id="'+a.id+'" style="accent-color:var(--acc3);width:14px;height:14px;cursor:pointer;" onchange="updateBulkBar()"></td>'+
       '<td>'+th+'</td>'+
-      '<td><div style="font-size:12px;color:var(--acc);cursor:pointer;font-weight:700;" data-id="'+a.id+'" onclick="openReviewDetail(this.dataset.id)" title="Click to review captured photos &amp; details">'+a.name+'</div><div style="font-size:9px;color:var(--text3);">'+(a.category||'')+(a.sub_category?' > '+a.sub_category:'')+'</div>'+projBadge+parentBadge+'</td>'+
-      '<td style="font-family:monospace;font-size:10px;color:var(--acc);">'+a.barcode+'</td>'+
-      '<td style="font-size:11px;color:var(--text2);">'+(a.category||'--')+'</td>'+
-      '<td style="font-size:11px;color:var(--text2);">'+(a.location||'--')+'</td>'+
-      '<td style="font-size:11px;color:var(--text2);">'+(a.department||'--')+'</td>'+
-      '<td style="font-size:11px;color:var(--text2);">'+(a.custodian||'--')+'</td>'+
+      '<td><div style="font-size:12px;color:var(--acc);cursor:pointer;font-weight:700;" data-id="'+a.id+'" onclick="openReviewDetail(this.dataset.id)" title="Click to review captured photos &amp; details">'+escHtml(a.name)+'</div><div style="font-size:9px;color:var(--text3);">'+escHtml(a.category||'')+(a.sub_category?' &gt; '+escHtml(a.sub_category):'')+'</div>'+projBadge+parentBadge+'</td>'+
+      '<td style="font-family:monospace;font-size:10px;color:var(--acc);">'+escHtml(a.barcode)+'</td>'+
+      '<td style="font-size:11px;color:var(--text2);">'+escHtml(a.category||'--')+'</td>'+
+      '<td style="font-size:11px;color:var(--text2);">'+escHtml(a.location||'--')+'</td>'+
+      '<td style="font-size:11px;color:var(--text2);">'+escHtml(a.department||'--')+'</td>'+
+      '<td style="font-size:11px;color:var(--text2);">'+escHtml(a.custodian||'--')+'</td>'+
       '<td>'+statusBadge(a.status)+'</td>'+
       '<td>'+approvalBadge(a)+'</td>'+
-      '<td style="font-size:10px;color:var(--text2);max-width:180px;white-space:normal;">'+(a.approval_comment?a.approval_comment:'<span style="color:var(--text3);">—</span>')+'</td>'+
-      '<td style="font-size:10px;color:var(--text2);max-width:180px;white-space:normal;">'+(a.notes?a.notes:'<span style="color:var(--text3);">—</span>')+'</td>'+
-      '<td style="white-space:nowrap;"><button class="act-btn btn-s" style="padding:5px 10px;font-size:10px;" data-id="'+a.id+'" onclick="editAsset(this.dataset.id)">Edit</button><button class="act-btn btn-d" style="padding:5px 10px;font-size:10px;margin-left:4px;" data-id="'+a.id+'" data-name="'+a.name+'" onclick="deleteAsset(this.dataset.id,this.dataset.name)">Delete</button><button class="act-btn" style="padding:5px 10px;font-size:10px;margin-left:4px;background:var(--surf2);color:var(--acc);border:1px solid var(--border);" data-id="'+a.id+'" onclick="adminShowAssetQr(this.dataset.id)">QR</button>'+appBtn+rejBtn+'</td>'+
+      '<td style="font-size:10px;color:var(--text2);max-width:180px;white-space:normal;">'+(a.approval_comment?escHtml(a.approval_comment):'<span style="color:var(--text3);">—</span>')+'</td>'+
+      '<td style="font-size:10px;color:var(--text2);max-width:180px;white-space:normal;">'+(a.notes?escHtml(a.notes):'<span style="color:var(--text3);">—</span>')+'</td>'+
+      '<td style="white-space:nowrap;"><button class="act-btn btn-s" style="padding:5px 10px;font-size:10px;" data-id="'+a.id+'" onclick="editAsset(this.dataset.id)">Edit</button><button class="act-btn btn-d" style="padding:5px 10px;font-size:10px;margin-left:4px;" data-id="'+a.id+'" data-name="'+escHtml(a.name)+'" onclick="deleteAsset(this.dataset.id,this.dataset.name)">Delete</button><button class="act-btn" style="padding:5px 10px;font-size:10px;margin-left:4px;background:var(--surf2);color:var(--acc);border:1px solid var(--border);" data-id="'+a.id+'" onclick="adminShowAssetQr(this.dataset.id)">QR</button>'+appBtn+rejBtn+'</td>'+
     '</tr>';
   }).join('');
 }
@@ -6264,8 +6266,8 @@ var _rejectFromReviewQueue=false;
 function openRejectModal(id,fromReviewQueue){
   var a=allAssets.find(function(x){return x.id===id;});if(!a)return;
   _rejectFromReviewQueue=!!fromReviewQueue;
-  openModal('<div class="modal-ttl">&#x274C; Reject Asset &mdash; '+a.name+'</div>'+
-    '<div style="font-size:11px;color:var(--text2);margin-bottom:14px;">Barcode: <strong style="color:var(--acc);font-family:monospace;">'+a.barcode+'</strong> &nbsp;&middot;&nbsp; Registered by: <strong>'+(a.registered_by||'&mdash;')+'</strong></div>'+
+  openModal('<div class="modal-ttl">&#x274C; Reject Asset &mdash; '+escHtml(a.name)+'</div>'+
+    '<div style="font-size:11px;color:var(--text2);margin-bottom:14px;">Barcode: <strong style="color:var(--acc);font-family:monospace;">'+escHtml(a.barcode)+'</strong> &nbsp;&middot;&nbsp; Registered by: <strong>'+escHtml(a.registered_by||'&mdash;')+'</strong></div>'+
     '<div class="fg"><div class="fl">Rejection Reason <span class="req">REQUIRED</span></div>'+
       '<textarea class="reject-modal-ta" id="reject-comment-inp" placeholder="Describe what needs to be corrected &mdash; the field officer will see this message"></textarea>'+
     '</div>'+
@@ -6346,7 +6348,7 @@ function _customFieldsBlock(a){
   var rows=defs.map(function(f){
     var raw=vals[f.key];
     var disp=f.type==='checkbox'?(raw?'Yes':'No'):(raw!=null&&raw!==''?raw:'--');
-    return '<div><span style="color:var(--text3);">'+(f.label||f.key)+'</span><br><strong>'+disp+'</strong></div>';
+    return '<div><span style="color:var(--text3);">'+escHtml(f.label||f.key)+'</span><br><strong>'+escHtml(disp)+'</strong></div>';
   }).join('');
   return '<div style="font-size:11px;color:var(--text2);font-weight:800;margin:14px 0 6px;">CUSTOM FIELDS</div>'+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:9px 16px;font-size:12px;margin-bottom:6px;">'+rows+'</div>';
@@ -6357,7 +6359,7 @@ function openReviewDetail(id){
   _reviewAsset=a;
   var photos=Array.isArray(a.photos)?a.photos:(a.photos?[a.photos]:[]);
   var galleryHtml=photos.length?photos.map(function(p,i){
-    return '<img src="'+p+'" data-idx="'+i+'" onclick="openLightbox('+i+')" alt="'+a.name+' photo '+(i+1)+'">';
+    return '<img src="'+safeUrl(p)+'" data-idx="'+i+'" onclick="openLightbox('+i+')" alt="'+escHtml(a.name)+' photo '+(i+1)+'">';
   }).join(''):'<div style="font-size:12px;color:var(--text3);grid-column:1/-1;">No photos captured for this asset.</div>';
   var projObj=a.project_id?allProjects.find(function(p){return p.id===a.project_id;}):null;
   var canApprove=currentUser&&['admin','sub_admin','super_owner'].includes(currentUser.role);
@@ -6369,23 +6371,23 @@ function openReviewDetail(id){
     '</div>';
   openModal(
     '<div class="modal-ttl" style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">'+
-      '<span>'+a.name+'</span>'+
+      '<span>'+escHtml(a.name)+'</span>'+
       '<button onclick="closeModal()" title="Close" style="background:none;border:none;cursor:pointer;font-size:22px;line-height:1;color:var(--text3);padding:0;">&times;</button>'+
     '</div>'+
-    '<div style="font-size:11px;color:var(--text2);margin-bottom:14px;">Barcode: <strong style="color:var(--acc);font-family:monospace;">'+a.barcode+'</strong></div>'+
+    '<div style="font-size:11px;color:var(--text2);margin-bottom:14px;">Barcode: <strong style="color:var(--acc);font-family:monospace;">'+escHtml(a.barcode)+'</strong></div>'+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:9px 16px;font-size:12px;margin-bottom:16px;">'+
-      '<div><span style="color:var(--text3);">Category</span><br><strong>'+(a.category||'--')+(a.sub_category?' &gt; '+a.sub_category:'')+'</strong></div>'+
-      '<div><span style="color:var(--text3);">Location</span><br><strong>'+(a.location||'--')+'</strong></div>'+
-      '<div><span style="color:var(--text3);">Department</span><br><strong>'+(a.department||'--')+'</strong></div>'+
-      '<div><span style="color:var(--text3);">Custodian</span><br><strong>'+(a.custodian||'--')+'</strong></div>'+
-      '<div><span style="color:var(--text3);">Condition</span><br><strong>'+(a.condition||'--')+'</strong></div>'+
-      '<div><span style="color:var(--text3);">Registered by</span><br><strong>'+(a.registered_by||'--')+'</strong></div>'+
+      '<div><span style="color:var(--text3);">Category</span><br><strong>'+escHtml(a.category||'--')+(a.sub_category?' &gt; '+escHtml(a.sub_category):'')+'</strong></div>'+
+      '<div><span style="color:var(--text3);">Location</span><br><strong>'+escHtml(a.location||'--')+'</strong></div>'+
+      '<div><span style="color:var(--text3);">Department</span><br><strong>'+escHtml(a.department||'--')+'</strong></div>'+
+      '<div><span style="color:var(--text3);">Custodian</span><br><strong>'+escHtml(a.custodian||'--')+'</strong></div>'+
+      '<div><span style="color:var(--text3);">Condition</span><br><strong>'+escHtml(a.condition||'--')+'</strong></div>'+
+      '<div><span style="color:var(--text3);">Registered by</span><br><strong>'+escHtml(a.registered_by||'--')+'</strong></div>'+
       '<div><span style="color:var(--text3);">Captured</span><br><strong>'+_reviewFmtDT(a.created_at)+'</strong></div>'+
       '<div><span style="color:var(--text3);">Last submitted</span><br><strong>'+_reviewFmtDT(a.updated_at||a.created_at)+'</strong></div>'+
-      (projObj?'<div><span style="color:var(--text3);">Project</span><br><strong>📁 '+projObj.name+'</strong></div>':'')+
+      (projObj?'<div><span style="color:var(--text3);">Project</span><br><strong>📁 '+escHtml(projObj.name)+'</strong></div>':'')+
       '<div><span style="color:var(--text3);">Status</span><br>'+approvalBadge(a)+'</div>'+
-      (a.approval_comment?'<div><span style="color:var(--text3);">Comment</span><br><strong>'+a.approval_comment+'</strong></div>':'')+
-      (a.notes?'<div><span style="color:var(--text3);">Notes</span><br><strong>'+a.notes+'</strong></div>':'')+
+      (a.approval_comment?'<div><span style="color:var(--text3);">Comment</span><br><strong>'+escHtml(a.approval_comment)+'</strong></div>':'')+
+      (a.notes?'<div><span style="color:var(--text3);">Notes</span><br><strong>'+escHtml(a.notes)+'</strong></div>':'')+
     '</div>'+
     _customFieldsBlock(a)+
     '<div style="font-size:11px;color:var(--text2);font-weight:800;margin-bottom:6px;">PHOTOS ('+photos.length+') &mdash; click any photo to expand</div>'+
@@ -6563,20 +6565,20 @@ async function editAsset(id){
   const condOpts=CONDITION_OPTIONS.map(c=>`<option>${c}</option>`).join('');
   // Barcode options for the Parent Asset field, excluding this asset itself
   const parentOpts=allAssets.filter(x=>x.id!==id&&x.barcode).map(x=>
-    `<option value="${String(x.barcode).replace(/"/g,'&quot;')}">${x.name||''}</option>`
+    `<option value="${String(x.barcode).replace(/"/g,'&quot;')}">${escHtml(x.name||'')}</option>`
   ).join('');
   openModal(`<div class="modal-ttl">Edit Asset</div>
     <div class="fg"><div class="fl">Status</div><select class="fi" id="ea-status">${statusOpts}</select></div>
     <div class="fg"><div class="fl">Condition</div><select class="fi" id="ea-cond">${condOpts}</select></div>
-    <div class="fg"><div class="fl">Location</div><select class="fi" id="ea-loc">${LOCATIONS.map(l=>`<option ${l===a.location?'selected':''}>${l}</option>`).join('')}</select></div>
-    <div class="fg"><div class="fl">Department</div><select class="fi" id="ea-dept">${DEPARTMENTS.map(d=>`<option ${d===a.department?'selected':''}>${d}</option>`).join('')}</select></div>
-    <div class="fg"><div class="fl">Serial Number <span class="req">REQUIRED</span></div><input class="fi" type="text" id="ea-serial" value="${a.serial||''}"></div>
-    <div class="fg"><div class="fl">Custodian <span class="req">REQUIRED</span></div><input class="fi" type="text" id="ea-cust" value="${a.custodian||''}"></div>
+    <div class="fg"><div class="fl">Location</div><select class="fi" id="ea-loc">${LOCATIONS.map(l=>`<option ${l===a.location?'selected':''}>${escHtml(l)}</option>`).join('')}</select></div>
+    <div class="fg"><div class="fl">Department</div><select class="fi" id="ea-dept">${DEPARTMENTS.map(d=>`<option ${d===a.department?'selected':''}>${escHtml(d)}</option>`).join('')}</select></div>
+    <div class="fg"><div class="fl">Serial Number <span class="req">REQUIRED</span></div><input class="fi" type="text" id="ea-serial" value="${escHtml(a.serial||'')}"></div>
+    <div class="fg"><div class="fl">Custodian <span class="req">REQUIRED</span></div><input class="fi" type="text" id="ea-cust" value="${escHtml(a.custodian||'')}"></div>
     <div class="fg"><div class="fl">Parent Asset <span style="font-weight:400;color:var(--text3);">(optional — e.g. the cabinet this battery lives in)</span></div>
-      <input class="fi" type="text" id="ea-parent" list="ea-parent-options" value="${a.parent_barcode||''}" placeholder="Search by barcode…">
+      <input class="fi" type="text" id="ea-parent" list="ea-parent-options" value="${escHtml(a.parent_barcode||'')}" placeholder="Search by barcode…">
       <datalist id="ea-parent-options">${parentOpts}</datalist>
     </div>
-    <div class="fg"><div class="fl">Notes</div><input class="fi" type="text" id="ea-notes" value="${a.notes||''}"></div>
+    <div class="fg"><div class="fl">Notes</div><input class="fi" type="text" id="ea-notes" value="${escHtml(a.notes||'')}"></div>
     <div class="modal-acts"><button class="act-btn btn-s" onclick="closeModal()">Cancel</button><button class="act-btn btn-p" onclick="saveEditAsset('${id}')">Save Changes</button></div>`);
   setTimeout(()=>{
     document.getElementById('ea-status').value=a.status||'Active';
@@ -6614,11 +6616,11 @@ async function saveEditAsset(id){
 
   // Build change description for audit trail
   const changes=[];
-  if(prev.status&&prev.status!==newStatus)changes.push(`Status: ${prev.status} → ${newStatus}`);
-  if(prev.condition&&prev.condition!==newCond)changes.push(`Condition: ${prev.condition} → ${newCond}`);
-  if(prev.location&&prev.location!==updates.location)changes.push(`Location: ${prev.location} → ${updates.location}`);
-  if(prev.custodian&&prev.custodian!==custodian)changes.push(`Custodian: ${prev.custodian} → ${custodian}`);
-  if((prev.parent_barcode||'')!==(updates.parent_barcode||''))changes.push(`Parent: ${prev.parent_barcode||'none'} → ${updates.parent_barcode||'none'}`);
+  if(prev.status&&prev.status!==newStatus)changes.push(`Status: ${escHtml(prev.status)} → ${newStatus}`);
+  if(prev.condition&&prev.condition!==newCond)changes.push(`Condition: ${escHtml(prev.condition)} → ${newCond}`);
+  if(prev.location&&prev.location!==updates.location)changes.push(`Location: ${escHtml(prev.location)} → ${escHtml(updates.location)}`);
+  if(prev.custodian&&prev.custodian!==custodian)changes.push(`Custodian: ${escHtml(prev.custodian)} → ${custodian}`);
+  if((prev.parent_barcode||'')!==(updates.parent_barcode||''))changes.push(`Parent: ${escHtml(prev.parent_barcode||'none')} → ${escHtml(updates.parent_barcode||'none')}`);
   const changeStr=changes.length?changes.join(' | '):'No field changes';
 
   if(CONFIGURED){
@@ -6694,14 +6696,14 @@ function renderAuditMgmt(){
   tbody.innerHTML=wsAssets.map(a=>{
     const isAudited=!!a.last_audit_date;
     return `<tr>
-      <td style="font-size:12px;color:var(--text);">${a.name}</td>
-      <td style="font-family:monospace;font-size:10px;color:var(--acc);">${a.barcode}</td>
-      <td style="font-size:11px;color:var(--text2);">${a.location||'—'}</td>
-      <td style="font-size:11px;color:var(--text2);">${a.department||'—'}</td>
+      <td style="font-size:12px;color:var(--text);">${escHtml(a.name)}</td>
+      <td style="font-family:monospace;font-size:10px;color:var(--acc);">${escHtml(a.barcode)}</td>
+      <td style="font-size:11px;color:var(--text2);">${escHtml(a.location||'—')}</td>
+      <td style="font-size:11px;color:var(--text2);">${escHtml(a.department||'—')}</td>
       <td style="font-size:11px;color:${isAudited?'var(--acc)':'var(--text3)'};">${a.last_audit_date?new Date(a.last_audit_date).toLocaleDateString('en-GB'):'Not audited'}</td>
-      <td style="font-size:11px;color:var(--text2);">${a.last_audit_by||'—'}</td>
+      <td style="font-size:11px;color:var(--text2);">${escHtml(a.last_audit_by||'—')}</td>
       <td><span class="badge ${isAudited?'ba':'bu'}">${isAudited?'Verified':'Pending'}</span></td>
-      <td style="font-size:10px;color:var(--text3);max-width:150px;overflow:hidden;text-overflow:ellipsis;">${a.last_audit_changes||'—'}</td>
+      <td style="font-size:10px;color:var(--text3);max-width:150px;overflow:hidden;text-overflow:ellipsis;">${escHtml(a.last_audit_changes||'—')}</td>
       <td><button class="act-btn btn-s" style="padding:4px 9px;font-size:10px;" onclick="retakeAuditPhoto('${a.id}')">🔄 Retake</button></td>
     </tr>`;
   }).join('');
@@ -6798,24 +6800,24 @@ function renderUsers(){
   el.innerHTML=users.map(u=>{
     const rd=ROLE_DEFS[u.role]||{label:u.role,emoji:'👤',badge:'ba',desc:''};
     const co=allCompanies.find(c=>c.id===u.company_id);
-    const coTag=co?`<span style="font-size:9px;background:rgba(74,128,255,.1);color:var(--acc4);padding:2px 6px;border-radius:4px;margin-left:5px;">${co.name}</span>`:'<span style="font-size:9px;color:var(--text3);margin-left:4px;">No company</span>';
+    const coTag=co?`<span style="font-size:9px;background:rgba(74,128,255,.1);color:var(--acc4);padding:2px 6px;border-radius:4px;margin-left:5px;">${escHtml(co.name)}</span>`:'<span style="font-size:9px;color:var(--text3);margin-left:4px;">No company</span>';
     return `<div class="user-card">
       <div class="user-av">${rd.emoji}</div>
       <div class="user-inf">
-        <div class="user-nm">${u.name||u.username}${coTag}</div>
-        <div class="user-un">@${u.username} · <span class="badge ${rd.badge}">${rd.label}</span></div>
+        <div class="user-nm">${escHtml(u.name||u.username)}${coTag}</div>
+        <div class="user-un">@${escHtml(u.username)} · <span class="badge ${rd.badge}">${rd.label}</span></div>
         <div style="font-size:9px;color:var(--text3);margin-top:2px;">${rd.desc}</div>
       </div>
       <div class="user-acts">
-        <button class="act-btn btn-s" style="padding:5px 10px;font-size:10px;" onclick="editUser('${u.id||u.username}')">Edit</button>
-        ${u.role!=='admin'?`<button class="act-btn btn-d" style="padding:5px 10px;font-size:10px;" onclick="deleteUser('${u.id||u.username}','${u.username}')">Remove</button>`:''}
+        <button class="act-btn btn-s" style="padding:5px 10px;font-size:10px;" onclick="editUser('${escJsAttr(u.id||u.username)}')">Edit</button>
+        ${u.role!=='admin'?`<button class="act-btn btn-d" style="padding:5px 10px;font-size:10px;" onclick="deleteUser('${escJsAttr(u.id||u.username)}','${escJsAttr(u.username)}')">Remove</button>`:''}
       </div>
     </div>`;
   }).join('');
 }
 
 function openAddUser(){
-  const coOptions=getScopedCompanies().map(c=>`<option value="${c.id}" ${c.id===activeCompanyId?'selected':''}>${c.name}</option>`).join('');
+  const coOptions=getScopedCompanies().map(c=>`<option value="${c.id}" ${c.id===activeCompanyId?'selected':''}>${escHtml(c.name)}</option>`).join('');
   const roleOptions=Object.entries(ROLE_DEFS).map(([k,v])=>`<option value="${k}">${v.emoji} ${v.label} — ${v.desc}</option>`).join('');
   openModal(`<div class="modal-ttl">Add User</div>
     <div class="fg"><div class="fl">Full Name <span class="req">REQUIRED</span></div>
@@ -6899,13 +6901,13 @@ async function saveNewUser(){
 function editUser(id){
   const u=allUsers.find(x=>(x.id||x.username)===id);
   if(!u)return;
-  const coOptions=getScopedCompanies().map(c=>`<option value="${c.id}" ${c.id===u.company_id?'selected':''}>${c.name}</option>`).join('');
+  const coOptions=getScopedCompanies().map(c=>`<option value="${c.id}" ${c.id===u.company_id?'selected':''}>${escHtml(c.name)}</option>`).join('');
   const roleOptions=Object.entries(ROLE_DEFS).map(([k,v])=>`<option value="${k}" ${k===u.role?'selected':''}>${v.emoji} ${v.label} — ${v.desc}</option>`).join('');
-  openModal(`<div class="modal-ttl">Edit User — ${u.name||u.username}</div>
+  openModal(`<div class="modal-ttl">Edit User — ${escHtml(u.name||u.username)}</div>
     <div class="fg"><div class="fl">Full Name</div>
-      <input class="fi" type="text" id="eu-name" value="${u.name||''}"></div>
+      <input class="fi" type="text" id="eu-name" value="${escHtml(u.name||'')}"></div>
     <div class="fg"><div class="fl">Username</div>
-      <input class="fi" type="text" id="eu-user" value="${u.username}" autocapitalize="none"></div>
+      <input class="fi" type="text" id="eu-user" value="${escHtml(u.username)}" autocapitalize="none"></div>
     <div class="fg"><div class="fl">New Password <span style="font-size:10px;color:var(--text3);">(leave blank to keep current)</span></div>
       <input class="fi" type="text" id="eu-pass" placeholder="Leave blank to keep current"></div>
     <div class="fg"><div class="fl">Assigned Company</div>
@@ -7060,7 +7062,7 @@ function renderLocsDepts(){
     const cur=projSel.value;
     const opts=allProjects
       .filter(p=>p.company_id===activeCompanyId&&p.status!=='archived')
-      .map(p=>`<option value="${p.id}" ${p.id===cur?'selected':''}>${p.name}</option>`)
+      .map(p=>`<option value="${p.id}" ${p.id===cur?'selected':''}>${escHtml(p.name)}</option>`)
       .join('');
     projSel.innerHTML='<option value="">— Select a project —</option>'+opts;
     if(cur) projSel.value=cur; // restore selection
@@ -7471,7 +7473,7 @@ function populateReportFilterDropdowns(){
   const regbyEl=document.getElementById('rpt-regby');
   if(locEl){locEl.innerHTML='<option value="">All Locations</option>'+locs.map(l=>`<option value="${l}">${l}</option>`).join('');}
   if(deptEl){deptEl.innerHTML='<option value="">All Departments</option>'+depts.map(d=>`<option value="${d}">${d}</option>`).join('');}
-  if(projEl){projEl.innerHTML='<option value="">All Projects</option>'+allProjects.filter(p=>p.status!=='archived').map(p=>`<option value="${p.id}">${p.name}</option>`).join('');}
+  if(projEl){projEl.innerHTML='<option value="">All Projects</option>'+allProjects.filter(p=>p.status!=='archived').map(p=>`<option value="${p.id}">${escHtml(p.name)}</option>`).join('');}
   if(regbyEl){const users=[...new Set(wsAssets.map(a=>a.registered_by).filter(Boolean))].sort();regbyEl.innerHTML='<option value="">All Users</option>'+users.map(u=>`<option value="${u}">${u}</option>`).join('');}
 }
 
@@ -7582,18 +7584,18 @@ function exportPhotoReport(){
     const statusColor=a.status==='Active'?'#00c8a0':'#ff4858';
     return '<div style="background:#fff;border-radius:14px;padding:16px;margin-bottom:16px;box-shadow:0 2px 10px rgba(0,0,0,.06);border:1px solid #e8edf5;page-break-inside:avoid;">'
       +'<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;">'
-      +'<div><div style="font-size:15px;font-weight:700;color:#1a2238;">'+a.name+'</div>'
-      +'<div style="font-size:11px;color:#666;">'+(a.category||'')+((a.sub_category)?' > '+a.sub_category:'')+'</div>'
-      +'<div style="font-size:11px;color:#00c8a0;font-family:monospace;margin-top:2px;">&#9638; '+a.barcode+'</div></div>'
-      +'<div style="background:rgba(0,200,160,.1);color:'+statusColor+';padding:4px 10px;border-radius:6px;font-size:10px;font-weight:700;">'+a.status+'</div>'
+      +'<div><div style="font-size:15px;font-weight:700;color:#1a2238;">'+escHtml(a.name)+'</div>'
+      +'<div style="font-size:11px;color:#666;">'+escHtml(a.category||'')+((a.sub_category)?' &gt; '+escHtml(a.sub_category):'')+'</div>'
+      +'<div style="font-size:11px;color:#00c8a0;font-family:monospace;margin-top:2px;">&#9638; '+escHtml(a.barcode)+'</div></div>'
+      +'<div style="background:rgba(0,200,160,.1);color:'+statusColor+';padding:4px 10px;border-radius:6px;font-size:10px;font-weight:700;">'+escHtml(a.status)+'</div>'
       +'</div>'
       +'<div style="display:flex;gap:8px;margin-bottom:12px;overflow-x:auto;">'+pHtml+'</div>'
       +'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:11px;">'
-      +'<div><span style="color:#999;font-size:9px;">LOCATION</span><br><b>'+(a.location||'—')+'</b></div>'
-      +'<div><span style="color:#999;font-size:9px;">DEPARTMENT</span><br><b>'+(a.department||'—')+'</b></div>'
-      +'<div><span style="color:#999;font-size:9px;">CUSTODIAN</span><br><b>'+(a.custodian||'—')+'</b></div>'
-      +'<div><span style="color:#999;font-size:9px;">SERIAL</span><br><b>'+(a.serial||'—')+'</b></div>'
-      +'<div><span style="color:#999;font-size:9px;">CONDITION</span><br><b>'+(a.condition||'—')+'</b></div>'
+      +'<div><span style="color:#999;font-size:9px;">LOCATION</span><br><b>'+escHtml(a.location||'—')+'</b></div>'
+      +'<div><span style="color:#999;font-size:9px;">DEPARTMENT</span><br><b>'+escHtml(a.department||'—')+'</b></div>'
+      +'<div><span style="color:#999;font-size:9px;">CUSTODIAN</span><br><b>'+escHtml(a.custodian||'—')+'</b></div>'
+      +'<div><span style="color:#999;font-size:9px;">SERIAL</span><br><b>'+escHtml(a.serial||'—')+'</b></div>'
+      +'<div><span style="color:#999;font-size:9px;">CONDITION</span><br><b>'+escHtml(a.condition||'—')+'</b></div>'
       +'<div><span style="color:#999;font-size:9px;">LAST AUDIT</span><br><b>'+(a.last_audit_date?new Date(a.last_audit_date).toLocaleDateString('en-GB'):'Pending')+'</b></div>'
       +'</div></div>';
   }).join('');
@@ -7636,11 +7638,11 @@ function exportFullPDF(){
   const stamp=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'});
   const coName=activeCompany?activeCompany.name:'All Companies';
   const rows=data.map(a=>`<tr>
-    <td>${a.barcode}</td><td>${a.name}</td><td>${a.category||'—'}</td>
-    <td>${a.location||'—'}</td><td>${a.department||'—'}</td>
-    <td>${a.status}</td><td>${a.condition||'—'}</td>
-    <td>${a.condition||'—'}</td>
-    <td>${a.custodian||'—'}</td>
+    <td>${escHtml(a.barcode)}</td><td>${escHtml(a.name)}</td><td>${escHtml(a.category||'—')}</td>
+    <td>${escHtml(a.location||'—')}</td><td>${escHtml(a.department||'—')}</td>
+    <td>${escHtml(a.status)}</td><td>${escHtml(a.condition||'—')}</td>
+    <td>${escHtml(a.condition||'—')}</td>
+    <td>${escHtml(a.custodian||'—')}</td>
     <td>${a.last_audit_date?new Date(a.last_audit_date).toLocaleDateString('en-GB'):'Pending'}</td>
   </tr>`).join('');
   const html=`<!DOCTYPE html><html><head><meta charset="UTF-8">
@@ -8315,7 +8317,7 @@ async function saveSheetsConfig(){
   const badge=document.getElementById('erp-st-sheets');
   if(badge)badge.textContent='✓ Configured';
 
-  const coName=activeCompany?` for ${activeCompany.name}`:'';
+  const coName=activeCompany?` for ${escHtml(activeCompany.name)}`:'';
   toast(`✅ Google Sheets config saved${coName}`,'ok');
 }
 
@@ -8324,7 +8326,7 @@ function gsLog(msg,color='var(--text2)'){
   if(!el)return;
   el.style.display='block';
   const ts=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  el.innerHTML+=`<div style="color:${color};">[${ts}] ${msg}</div>`;
+  el.innerHTML+=`<div style="color:${color};">[${ts}] ${escHtml(msg)}</div>`;
   el.scrollTop=el.scrollHeight;
 }
 
@@ -8602,9 +8604,9 @@ function renderGsSyncStatus(assets){
     const s=gsSyncStatus[a.barcode]||{};
     const cls=s.status==='Synced'?'bu':s.status==='Pulled'?'ba':'bm';
     return `<tr>
-      <td style="font-size:12px;color:var(--text);">${a.name||'—'}</td>
-      <td style="font-family:monospace;font-size:10px;color:var(--acc);">${a.barcode||'—'}</td>
-      <td><span class="badge ${cls}" style="font-size:10px;">${s.status||'Not synced'}</span></td>
+      <td style="font-size:12px;color:var(--text);">${escHtml(a.name||'—')}</td>
+      <td style="font-family:monospace;font-size:10px;color:var(--acc);">${escHtml(a.barcode||'—')}</td>
+      <td><span class="badge ${cls}" style="font-size:10px;">${escHtml(s.status||'Not synced')}</span></td>
       <td style="font-size:10px;color:var(--text3);">${_fmt(s.ts)}</td>
     </tr>`;
   }).join('');
@@ -8747,7 +8749,7 @@ function populateCFScopeSelector(){
   const sel=document.getElementById('cf-scope-sel');
   if(!sel)return;
   const projOpts=(allProjects||[]).filter(p=>p.company_id===activeCompanyId)
-    .map(p=>`<option value="${p.id}" ${cfActiveScope===p.id?'selected':''}>📁 ${p.name}${cfAllScopes[p.id]?'':' (using default)'}</option>`).join('');
+    .map(p=>`<option value="${p.id}" ${cfActiveScope===p.id?'selected':''}>📁 ${escHtml(p.name)}${cfAllScopes[p.id]?'':' (using default)'}</option>`).join('');
   sel.innerHTML=`<option value="" ${cfActiveScope===''?'selected':''}>🏢 Company Default (all projects)</option>`+projOpts;
 }
 
@@ -8898,13 +8900,13 @@ function renderLabelAudit(){
   const sel=document.getElementById('la-project');
   if(!sel)return;
   const projs=activeCompanyId?allProjects.filter(p=>p.company_id===activeCompanyId):allProjects;
-  sel.innerHTML='<option value="">Select a project…</option>'+projs.map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
+  sel.innerHTML='<option value="">Select a project…</option>'+projs.map(p=>`<option value="${p.id}">${escHtml(p.name)}</option>`).join('');
   document.getElementById('la-mode-card').style.display='none';
   document.getElementById('la-results-card').style.display='none';
   const uSel=document.getElementById('la-r-user');
   if(uSel){
     const projUsers=activeCompanyId?allUsers.filter(u=>u.company_id===activeCompanyId):allUsers;
-    uSel.innerHTML='<option value="">No specific owner</option>'+projUsers.map(u=>`<option value="${u.username}">${u.name||u.username}</option>`).join('');
+    uSel.innerHTML='<option value="">No specific owner</option>'+projUsers.map(u=>`<option value="${escHtml(u.username)}">${escHtml(u.name||u.username)}</option>`).join('');
   }
 }
 
@@ -8937,7 +8939,7 @@ async function laLoadRanges(projId){
   list.innerHTML=laRanges.length
     ? laRanges.map(r=>`<div class="tag" style="display:flex;align-items:center;gap:8px;padding:8px 12px;margin-bottom:6px;">
         <span style="font-family:monospace;font-weight:700;">${r.prefix}${String(r.start_num).padStart(r.pad,'0')}–${r.prefix}${String(r.end_num).padStart(r.pad,'0')}</span>
-        <span style="font-size:11px;color:var(--text3);">${r.assigned_username?('→ '+r.assigned_username):'(no owner assigned)'}</span>
+        <span style="font-size:11px;color:var(--text3);">${r.assigned_username?('→ '+escHtml(r.assigned_username)):'(no owner assigned)'}</span>
         <button class="btn-s act-btn" style="padding:4px 10px;font-size:11px;margin-left:auto;" onclick="laRunRange('${r.id}')">▶ Check</button>
         <button class="tag-x" onclick="laDeleteRange('${r.id}')">✕</button>
       </div>`).join('')
@@ -8991,7 +8993,7 @@ async function laComputeGaps(projId, prefix, expectedLabels, assignedUsername){
     const a=byBarcode[label];
     if(!a) return {label, status:'missing', capturedBy:'', note:'Not yet captured'};
     if(assignedUsername && a.registered_by!==assignedUsername){
-      return {label, status:'mismatch', capturedBy:a.registered_by, note:`Captured by ${a.registered_by}, assigned to ${assignedUsername}`};
+      return {label, status:'mismatch', capturedBy:a.registered_by, note:`Captured by ${escHtml(a.registered_by)}, assigned to ${assignedUsername}`};
     }
     return {label, status:'captured', capturedBy:a.registered_by||'', note:''};
   });
@@ -9027,7 +9029,7 @@ async function laRunRange(rangeId){
   const expected=[];
   for(let i=r.start_num;i<=r.end_num;i++) expected.push(r.prefix+laPad(i,r.pad));
   const rows=await laComputeGaps(r.project_id, r.prefix, expected, r.assigned_username||null);
-  laShowResults(rows, `${r.prefix}${laPad(r.start_num,r.pad)} – ${r.prefix}${laPad(r.end_num,r.pad)}`+(r.assigned_username?` · assigned to ${r.assigned_username}`:''));
+  laShowResults(rows, `${r.prefix}${laPad(r.start_num,r.pad)} – ${r.prefix}${laPad(r.end_num,r.pad)}`+(r.assigned_username?` · assigned to ${escHtml(r.assigned_username)}`:''));
 }
 
 function laShowResults(rows, rangeLabel){
@@ -9054,7 +9056,7 @@ function laShowResults(rows, rangeLabel){
       <tbody>${showRows.map(r=>`<tr style="border-bottom:1px solid var(--border);">
         <td style="padding:6px;font-family:monospace;font-weight:700;">${r.label}</td>
         <td style="padding:6px;">${badge(r.status)}</td>
-        <td style="padding:6px;color:var(--text3);">${r.note}</td>
+        <td style="padding:6px;color:var(--text3);">${escHtml(r.note)}</td>
       </tr>`).join('')}</tbody>
     </table>` : '');
   document.getElementById('la-results-card').style.display='block';
@@ -9189,7 +9191,7 @@ async function confirmAndRunRestore(backup){
   openModal(`
     <div class="modal-ttl">⚠ Confirm Restore</div>
     <div style="font-size:12px;color:var(--text2);margin-bottom:12px;line-height:1.6;">
-      Restoring <strong>${backup.company_name||backup.company_id}</strong>'s backup from
+      Restoring <strong>${escHtml(backup.company_name||backup.company_id)}</strong>'s backup from
       ${backup.exported_at?new Date(backup.exported_at).toLocaleString('en-GB'):'an unknown date'}.
       ${hasExisting?'<strong style="color:var(--acc2);">This company already has data.</strong> Restoring will UPDATE any record whose ID matches the backup, and ADD any record in the backup that does not currently exist. It will NOT delete anything created since this backup was taken.':'This company currently has no data — this will be a straightforward recovery.'}
     </div>
@@ -9216,7 +9218,7 @@ async function _bulkUpsert(table, rows){
              'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'},
     body:JSON.stringify(rows)
   });
-  if(!r.ok){const t=await r.text();return{ok:false,error:`${table} ${r.status}: ${t}`};}
+  if(!r.ok){const t=await r.text();return{ok:false,error:`${table} ${escHtml(r.status)}: ${t}`};}
   return{ok:true};
 }
 
@@ -10000,7 +10002,7 @@ function renderActivityTable(){
     if(l.action==='LOGIN'&&l.changes){
       try{
         const gps=JSON.parse(l.changes);
-        if(gps.location)locationCell=`<span title="${gps.lat||''},${gps.lng||''}">${gps.location}</span>`;
+        if(gps.location)locationCell=`<span title="${gps.lat||''},${gps.lng||''}">${escHtml(gps.location)}</span>`;
       }catch(e){locationCell=l.notes||'—';}
     } else {
       locationCell=l.notes||'—';
@@ -10011,18 +10013,18 @@ function renderActivityTable(){
       :(allAssets.find(a=>a.barcode===l.barcode||a.id===l.asset_id)?.name||'');
     const assetCell=l.barcode
       ?`<div style="font-size:12px;color:var(--text);font-weight:700;">${assetName||'—'}</div>
-         <div style="font-family:monospace;font-size:10px;color:var(--acc);">${l.barcode}</div>`
+         <div style="font-family:monospace;font-size:10px;color:var(--acc);">${escHtml(l.barcode)}</div>`
       :'<span style="color:var(--text3);">—</span>';
 
     const changesCell=l.action==='LOGIN'?'<span style="color:var(--text3);font-size:11px;">Session start</span>'
-      :l.action==='EDIT'?`<span style="font-size:11px;color:var(--text2);">${l.changes||'—'}</span>`
+      :l.action==='EDIT'?`<span style="font-size:11px;color:var(--text2);">${escHtml(l.changes||'—')}</span>`
       :l.action==='PHOTO_RETAKE'?'<span style="font-size:11px;color:var(--text2);">Photo replaced</span>'
-      :`<span style="font-size:11px;color:var(--text2);">${l.changes||'—'}</span>`;
+      :`<span style="font-size:11px;color:var(--text2);">${escHtml(l.changes||'—')}</span>`;
 
     return `<tr>
       <td style="white-space:nowrap;font-size:11px;">${_fmtDT(l.audited_at)}</td>
       <td><span class="badge ${ab.cls}" style="font-size:10px;">${ab.lbl}</span></td>
-      <td style="font-size:12px;color:var(--text);font-weight:700;">${l.audited_by||'—'}</td>
+      <td style="font-size:12px;color:var(--text);font-weight:700;">${escHtml(l.audited_by||'—')}</td>
       <td>${assetCell}</td>
       <td>${changesCell}</td>
       <td style="font-size:10px;color:var(--text3);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${locationCell.replace(/<[^>]+>/g,'')}">${locationCell}</td>
@@ -10133,11 +10135,11 @@ function renderSuperOwner(){
     if(isArchivedSection){
       actionButtons = `
         <button class="act-btn btn-g" style="padding:5px 10px;font-size:10px;" onclick="restoreTenant('${c.id}')">♻ Restore</button>
-        <button class="act-btn btn-d" style="padding:5px 10px;font-size:10px;" onclick="deleteTenantPermanent('${c.id}','${c.name.replace(/'/g,"\\'")}')">🗑 Delete</button>`;
+        <button class="act-btn btn-d" style="padding:5px 10px;font-size:10px;" onclick="deleteTenantPermanent('${escJsAttr(c.id)}','${escJsAttr(c.name)}')">🗑 Delete</button>`;
     } else {
       actionButtons = `
         <button class="act-btn ${isActive?'btn-d':'btn-g'}" style="padding:5px 10px;font-size:10px;" onclick="toggleTenantAccess('${c.id}',${!isActive})">${isActive?'Suspend':'Activate'}</button>
-        <button class="act-btn btn-s" style="padding:5px 10px;font-size:10px;" onclick="archiveTenant('${c.id}','${c.name.replace(/'/g,"\\'")}')">🗄 Archive</button>
+        <button class="act-btn btn-s" style="padding:5px 10px;font-size:10px;" onclick="archiveTenant('${escJsAttr(c.id)}','${escJsAttr(c.name)}')">🗄 Archive</button>
         <button class="act-btn btn-s" style="padding:5px 10px;font-size:10px;" onclick="openTenantSettings('${c.id}')">⚙ Settings</button>
         <button class="act-btn btn-s" style="padding:5px 10px;font-size:10px;" onclick="switchWorkspace('${c.id}');show('dashboard')">Switch →</button>
         ${tier<1?`<button class="act-btn btn-p" style="padding:5px 10px;font-size:10px;background:rgba(0,119,204,.15);color:var(--acc);border:1px solid rgba(0,119,204,.3);" onclick="superOwnerSetTier('${c.id}',1)">↑ PRO</button>`:''}
@@ -10154,7 +10156,7 @@ function renderSuperOwner(){
       <div class="tenant-card-hdr">
         <div style="display:flex;flex-direction:column;gap:5px;">
           <div style="display:flex;align-items:center;gap:8px;">
-            <span class="tenant-nm">${c.name}</span>
+            <span class="tenant-nm">${escHtml(c.name)}</span>
             ${tierBadge}
             ${expiryLabel}
             ${isArchivedSection?'<span style="font-size:9px;padding:2px 7px;border-radius:5px;font-weight:900;background:rgba(110,62,196,.1);color:var(--acc5);border:1px solid rgba(110,62,196,.2);">ARCHIVED</span>':''}
@@ -10309,7 +10311,7 @@ async function toggleTenantModule(id, moduleKey, enabled){
 function openTenantSettings(id){
   const c=allCompanies.find(x=>x.id===id);if(!c)return;
   const tier=Number(c.tier)||0;
-  openModal(`<div class="modal-ttl">⚙ Tenant Settings — ${c.name}</div>
+  openModal(`<div class="modal-ttl">⚙ Tenant Settings — ${escHtml(c.name)}</div>
 
     <div class="fg">
       <div class="fl">Subscription Tier <span class="req">CONTROLS FEATURES & ASSET CAP</span></div>
@@ -10384,10 +10386,10 @@ function loadAuditTrail(){
   const _fmtDT=d=>{if(!d)return'—';try{const dt=new Date(d);return dt.toLocaleDateString('en-GB',{day:'2-digit',month:'short'})+' '+dt.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});}catch(e){return String(d);}};
   el.innerHTML=logs.map(l=>`<div class="trail-row" style="display:grid;grid-template-columns:90px 1fr 80px 90px 120px;">
     <span style="color:var(--text3);">${_fmtDT(l.audited_at)}</span>
-    <span style="color:var(--text);font-weight:700;">${l.barcode||l.asset_id||'—'}</span>
+    <span style="color:var(--text);font-weight:700;">${escHtml(l.barcode||l.asset_id||'—')}</span>
     <span><span class="badge ${l.action==='EDIT'?'bm':l.action==='LOGIN'?'ba':'bu'}" style="font-size:9px;">${l.action||'—'}</span></span>
-    <span style="color:var(--text2);">${l.audited_by||'—'}</span>
-    <span style="color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${l.changes||''}">${l.changes||'—'}</span>
+    <span style="color:var(--text2);">${escHtml(l.audited_by||'—')}</span>
+    <span style="color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(l.changes||'')}">${escHtml(l.changes||'—')}</span>
   </div>`).join('');
 }
 
@@ -10405,7 +10407,7 @@ function exportAuditTrail(){
 function retakeAuditPhoto(assetId){
   const a=allAssets.find(x=>x.id===assetId);if(!a)return;
   openModal(`<div class="modal-ttl">🔄 Retake / Replace Photo</div>
-    <div style="font-size:12px;color:var(--text2);margin-bottom:14px;">Replace the primary photo for <strong>${a.name}</strong> (${a.barcode}).</div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:14px;">Replace the primary photo for <strong>${escHtml(a.name)}</strong> (${escHtml(a.barcode)}).</div>
     <div class="fg"><div class="fl">New Photo</div>
       <input class="fi" type="file" id="retake-file" accept="image/*" capture="environment" style="padding:8px;">
     </div>
@@ -10440,23 +10442,34 @@ async function commitRetakePhoto(assetId){
     const dataUrl=e.target.result;
     const a=allAssets.find(x=>x.id===assetId);if(!a)return;
     const photos=Array.isArray(a.photos)?[...a.photos]:[];
-    photos[0]=dataUrl; // replace primary
-    const updates={photos,updated_at:new Date().toISOString()};
-    if(CONFIGURED){
-      try{
-        // Upload to Supabase storage if possible
-        const blob=await(await fetch(dataUrl)).blob();
-        const path=`${assetId}/retake_${Date.now()}.jpg`;
-        const upRes=await fetch(`${SUPABASE_URL}/storage/v1/object/asset-photos/${path}`,{
-          method:'POST',headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+SUPABASE_ANON_KEY,'Content-Type':'image/jpeg'},body:blob
-        });
-        if(upRes.ok){
-          const publicUrl=`${SUPABASE_URL}/storage/v1/object/public/asset-photos/${path}`;
-          photos[0]=publicUrl;updates.photos=photos;
-        }
-        await sb.update('assets',assetId,updates);
-        await sb.insert('audit_log',{asset_id:assetId,company_id:activeCompanyId||null,barcode:a.barcode||'',action:'PHOTO_RETAKE',changes:'Primary photo replaced',audited_by:currentUser?currentUser.username:'admin',audited_at:new Date().toISOString()});
-      }catch(ex){console.warn('Retake upload error',ex);}
+    if(!CONFIGURED){ photos[0]=dataUrl; a.photos=photos; closeModal();toast('Photo replaced (demo mode)','ok');renderAuditMgmt();return; }
+    // Live mode: upload with the logged-in user's session (never the public anon key), and only
+    // report success — or touch the record — if the upload really worked. A failed upload used to be
+    // swallowed and could leave a huge base64 string in the asset row.
+    const token=authToken();
+    if(!token||token===SUPABASE_ANON_KEY){ toast('Your session has expired — log in again to replace the photo','err');return; }
+    try{
+      const blob=await(await fetch(dataUrl)).blob();
+      const path=`${assetId}/retake_${Date.now()}.jpg`;
+      const upRes=await fetch(`${SUPABASE_URL}/storage/v1/object/asset-photos/${path}`,{
+        method:'POST',headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+token,'Content-Type':'image/jpeg'},body:blob
+      });
+      if(!upRes.ok){
+        const why=await upRes.text().catch(()=>'');
+        console.warn('Retake upload rejected',upRes.status,why);
+        toast('Photo upload failed ('+upRes.status+'). Nothing was changed.','err');return;
+      }
+      photos[0]=`${SUPABASE_URL}/storage/v1/object/public/asset-photos/${path}`;
+      const upd=await sb.update('assets',assetId,{photos,updated_at:new Date().toISOString()});
+      // sb.update() returns the saved row(s), or an error object / empty list when blocked (e.g. by RLS)
+      if(!Array.isArray(upd)||!upd.length){
+        console.warn('Retake: asset row not updated',upd);
+        toast('Photo uploaded, but the asset record was not updated (permission denied?). Nothing was changed.','err');return;
+      }
+      await sb.insert('audit_log',{asset_id:assetId,company_id:activeCompanyId||null,barcode:a.barcode||'',action:'PHOTO_RETAKE',changes:'Primary photo replaced',audited_by:currentUser?currentUser.username:'admin',audited_at:new Date().toISOString()});
+    }catch(ex){
+      console.warn('Retake error',ex);
+      toast('Could not replace the photo: '+(ex&&ex.message?ex.message:'unknown error'),'err');return;
     }
     a.photos=photos;
     closeModal();toast('Photo replaced','ok');renderAuditMgmt();
@@ -10604,11 +10617,11 @@ function renderProjects(){
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div style="flex:1;min-width:200px;">
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
-            <span style="font-family:var(--fh);font-size:14px;font-weight:900;color:var(--text);">${p.name}</span>
-            <span style="font-size:9px;padding:3px 8px;border-radius:5px;font-weight:800;letter-spacing:.6px;background:${statusBg};color:${statusColor};">${p.status.toUpperCase()}</span>
+            <span style="font-family:var(--fh);font-size:14px;font-weight:900;color:var(--text);">${escHtml(p.name)}</span>
+            <span style="font-size:9px;padding:3px 8px;border-radius:5px;font-weight:800;letter-spacing:.6px;background:${statusBg};color:${statusColor};">${escHtml(String(p.status||'').toUpperCase())}</span>
             ${taxBadge}
           </div>
-          ${p.description?`<div style="font-size:11px;color:var(--text3);margin-bottom:8px;">${p.description}</div>`:''}
+          ${p.description?`<div style="font-size:11px;color:var(--text3);margin-bottom:8px;">${escHtml(p.description)}</div>`:''}
           <div style="display:flex;gap:16px;flex-wrap:wrap;">
             <span style="font-size:10px;color:var(--text3);">📦 <strong style="color:var(--text);">${assetCount}</strong> asset${assetCount!==1?'s':''}</span>
             ${p.start_date?`<span style="font-size:10px;color:var(--text3);">📅 <strong style="color:var(--text);">${p.start_date}</strong>${p.end_date?' → '+p.end_date:''}</span>`:''}
@@ -10721,9 +10734,9 @@ function openEditProject(id){
     <div class="modal-ttl">✏ Edit Project</div>
     <div class="fgrid">
       <div class="fg" style="grid-column:1/-1;"><div class="fl">Project Name <span class="req">REQUIRED</span></div>
-        <input class="fi" id="ep-name" value="${p.name||''}"></div>
+        <input class="fi" id="ep-name" value="${escHtml(p.name||'')}"></div>
       <div class="fg" style="grid-column:1/-1;"><div class="fl">Description</div>
-        <textarea class="fi" id="ep-desc" rows="2" style="resize:vertical;">${p.description||''}</textarea></div>
+        <textarea class="fi" id="ep-desc" rows="2" style="resize:vertical;">${escHtml(p.description||'')}</textarea></div>
       <div class="fg"><div class="fl">Start Date</div><input class="fi" type="date" id="ep-start" value="${p.start_date||''}"></div>
       <div class="fg"><div class="fl">End Date</div><input class="fi" type="date" id="ep-end" value="${p.end_date||''}"></div>
       <div class="fg"><div class="fl">Status</div>
@@ -10806,7 +10819,7 @@ function renderTaxonomyEditor(){
         </div>
         ${subRows}
         <div style="display:flex;gap:6px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);">
-          <input class="fi" id="tax-sub-${esc(cat)}" placeholder="Add subcategory to ${cat}…" style="flex:1;padding:5px 8px;font-size:11px;" onkeydown="if(event.key==='Enter')_taxAddSub('${esc(cat)}')">
+          <input class="fi" id="tax-sub-${esc(cat)}" placeholder="Add subcategory to ${escHtml(cat)}…" style="flex:1;padding:5px 8px;font-size:11px;" onkeydown="if(event.key==='Enter')_taxAddSub('${esc(cat)}')">
           <button class="act-btn btn-s" onclick="_taxAddSub('${esc(cat)}')" style="padding:5px 10px;font-size:10px;">+ Subcategory</button>
         </div>
       </div>`;
@@ -10817,7 +10830,7 @@ function renderTaxonomyEditor(){
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
       <div>
         <div class="modal-ttl" style="margin:0;">📝 Taxonomy Editor</div>
-        <div style="font-size:11px;color:var(--text3);margin-top:2px;">${p.name}</div>
+        <div style="font-size:11px;color:var(--text3);margin-top:2px;">${escHtml(p.name)}</div>
       </div>
       <div style="display:flex;gap:6px;">
         <button class="act-btn btn-s" style="padding:6px 12px;font-size:11px;" onclick="_taxImportOpen()">⬆ Import</button>
@@ -11112,7 +11125,7 @@ function openProjectLocations(projectId){
   openModal(`
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
       <div>
-        <div class="modal-ttl" style="margin:0;">📍 Locations — ${p.name}</div>
+        <div class="modal-ttl" style="margin:0;">📍 Locations — ${escHtml(p.name)}</div>
         <div style="font-size:11px;color:var(--text3);margin-top:2px;">✓ Check to activate for field assignment · ${activeLocs.length} of ${allLocs.length} active</div>
       </div>
       <div style="display:flex;gap:6px;">
@@ -11322,7 +11335,7 @@ function openAssignProject(projectId){
         +'<input type="checkbox" '+(isAssigned?'checked ':'')+' data-uid="'+u.id+'" id="ucheck-'+u.id+'" onchange="toggleUserLocPicker(\''+u.id+'\')" style="accent-color:var(--acc);width:15px;height:15px;flex-shrink:0;">'
         +'<div style="flex:1;">'
         +'<div style="font-size:13px;font-weight:700;color:var(--text);">'+(u.name||u.username)+'</div>'
-        +'<div style="font-size:10px;color:var(--text3);">'+u.username+' &middot; '+u.role+locNote+'</div>'
+        +'<div style="font-size:10px;color:var(--text3);">'+escHtml(u.username)+' &middot; '+u.role+locNote+'</div>'
         +'</div></label>'
         +locPicker+'</div>';
     }).join('')
@@ -11342,7 +11355,7 @@ function openAssignProject(projectId){
       +'<button onclick="_dlLocAssignTemplate(\''+projectId+'\')" style="padding:8px 14px;font-size:11px;font-weight:700;background:var(--surf3);border:1px solid var(--border);border-radius:8px;cursor:pointer;color:var(--text2);">⬇ Template</button>'
       +'</div></div>'
     :'';
-  openModal('<div class="modal-ttl">👥 Assign Agents \u2014 '+p.name+'</div>'
+  openModal('<div class="modal-ttl">👥 Assign Agents \u2014 '+escHtml(p.name)+'</div>'
     +'<div style="font-size:11px;color:var(--text3);margin-bottom:10px;">Check a user to assign them, then select their locations. '+locNote+'</div>'
     +bulkUpload
     +'<div id="assign-user-list" style="max-height:52vh;overflow-y:auto;">'+userRows+'</div>'
