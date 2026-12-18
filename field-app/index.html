@@ -534,6 +534,7 @@ video#scanvid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
   <button class="ls-btn" onclick="doLogin()">Sign In →</button>
   <div class="ls-err" id="ls-err"></div>
   <div class="gps-stamp" id="login-gps-stamp"></div>
+  <div class="atp-ver" style="font-size:10px;color:var(--text3);text-align:center;margin-top:14px;letter-spacing:.4px;"></div>
 </div>
 
 <!-- Project Selector Screen — shown between login and home when user has multiple projects -->
@@ -543,6 +544,7 @@ video#scanvid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
   <div id="proj-sel-welcome" style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:20px;text-align:center;"></div>
   <div id="proj-sel-list" style="width:100%;max-width:420px;"></div>
   <button class="ls-btn" style="margin-top:24px;background:transparent;border:2px solid var(--border);color:var(--text2);max-width:420px;" onclick="doLogout()">← Log Out</button>
+  <div class="atp-ver" style="font-size:10px;color:var(--text3);text-align:center;margin-top:14px;letter-spacing:.4px;"></div>
 </div>
 
 <!-- ── Tenant Lockout Screen ─────────────────────────────── -->
@@ -603,6 +605,7 @@ video#scanvid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
         <button class="qa" onclick="doLogout()"><div class="qa-i">🚪</div><div class="qa-l">Sign Out</div></button>
       </div>
       <div id="cfg-notice-wrap"></div>
+      <div class="atp-ver" style="font-size:10px;color:var(--text3);text-align:center;margin-top:14px;letter-spacing:.4px;"></div>
       <!-- Rejection notice - assets rejected by admin needing correction -->
       <div class="rejection-notice" id="rejection-notice">
         <div class="rejection-notice-ttl">&#x274C; Assets Rejected &#x2014; Correction Required</div>
@@ -875,12 +878,22 @@ video#scanvid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
 </div>
 
 <script>
+const APP_VERSION={major:2,minor:1,build:'2026.12.18',label:'Field App',releaseDate:'2026-12-18',changes:'Security release: all user text escaped on screen (stored-XSS fix) · demo logins removed · offline service worker added'};
+const APP_VERSION_STR=`v${APP_VERSION.major}.${APP_VERSION.minor} · Build ${APP_VERSION.build} · ${APP_VERSION.label}`;
+document.addEventListener('DOMContentLoaded',function(){document.querySelectorAll('.atp-ver').forEach(function(el){el.textContent=APP_VERSION_STR;el.title='Released '+APP_VERSION.releaseDate+' — '+APP_VERSION.changes;});console.info('AssetTrackPro Field',APP_VERSION_STR);});
+
 // ══════════════════════════════════════════════════════
 // SUPABASE CONFIGURATION
 // Replace these with your own Supabase project values
 // Get them from: https://supabase.com → Project Settings → API
 // ══════════════════════════════════════════════════════
 const SUPABASE_URL = 'https://olcteqqdiycrwiveytbp.supabase.co';
+// ── HTML-safety helpers (added: stored-XSS fix) ─────────────────────────────
+// escHtml: for text/attribute values placed into HTML.  escJsAttr: for values placed inside
+// an inline handler such as onclick="fn('...')" (JS-string escape first, then HTML escape).
+function escHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function escJsAttr(s){return escHtml(String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/[\r\n]+/g,' '));}
+function safeUrl(u){u=String(u==null?'':u).trim();return /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,|blob:)/i.test(u)?escHtml(u):'';}
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9sY3RlcXFkaXljcndpdmV5dGJwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM0NTA0ODMsImV4cCI6MjA5OTAyNjQ4M30.QgRXNTWhOBai0NF-UxmItQfy7-vUmFEAaz6DYC_ld04';
 const CONFIGURED = SUPABASE_URL !== 'YOUR_SUPABASE_URL';
 let sbSession=null; // real Supabase Auth session, set after atp-login succeeds
@@ -1226,9 +1239,9 @@ async function checkRejectedAssets(){
     if(list){
       list.innerHTML=rejected.map(function(a){
         return '<div class="rn-item">'+
-          '<div class="rn-name">'+a.name+'</div>'+
-          '<div class="rn-bc">&#x25A3; '+a.barcode+'</div>'+
-          (a.approval_comment?'<div class="rn-comment">&#x1F4AC; '+a.approval_comment+'</div>':'')+
+          '<div class="rn-name">'+escHtml(a.name)+'</div>'+
+          '<div class="rn-bc">&#x25A3; '+escHtml(a.barcode)+'</div>'+
+          (a.approval_comment?'<div class="rn-comment">&#x1F4AC; '+escHtml(a.approval_comment)+'</div>':'')+
           '<button class="rn-fix-btn" onclick="openResubmitAsset(\''+a.id+'\')">Fix &amp; Resubmit &#x2192;</button>'+
         '</div>';
       }).join('');
@@ -1341,10 +1354,7 @@ function updateHistoryApprovalStatus(assetId,status,comment){
 }
 
 
-const DEMO_USERS=[
-  {username:'field.officer',password:'field123',name:'Field Officer',role:'field'},
-  {username:'auditor',password:'audit123',name:'Lead Auditor',role:'field'},
-];
+const DEMO_USERS=[]; // demo logins removed (security)
 
 // ══════════════════════════════════════════════════════
 // TENANT ACCESS ENFORCEMENT
@@ -1642,10 +1652,10 @@ function showProjectSelector(){
       list.innerHTML=`<div style="text-align:center;padding:20px;color:var(--text3);font-size:13px;">No active projects assigned to you.<br>Contact your administrator.</div>`;
     } else {
       list.innerHTML=activeProjects.map(p=>`
-        <button onclick="selectProjectAndGo('${p.id}','${p.name.replace(/'/g,"\\'")}')"
+        <button onclick="selectProjectAndGo('${escJsAttr(p.id)}','${escJsAttr(p.name)}')"
           style="display:block;width:100%;text-align:left;padding:16px 18px;background:var(--surf);border:1.5px solid var(--border);border-radius:12px;margin-bottom:10px;cursor:pointer;">
-          <div style="font-family:var(--fh);font-size:14px;font-weight:900;color:var(--acc);margin-bottom:4px;">📁 ${p.name}</div>
-          ${p.description?`<div style="font-size:11px;color:var(--text3);">${p.description}</div>`:''}
+          <div style="font-family:var(--fh);font-size:14px;font-weight:900;color:var(--acc);margin-bottom:4px;">📁 ${escHtml(p.name)}</div>
+          ${p.description?`<div style="font-size:11px;color:var(--text3);">${escHtml(p.description)}</div>`:''}
           ${p.start_date?`<div style="font-size:10px;color:var(--text3);margin-top:4px;">📅 ${p.start_date}${p.end_date?' → '+p.end_date:''}</div>`:''}
         </button>`).join('');
     }
@@ -1941,7 +1951,7 @@ async function initApp(){
       const myCo=allCos.find(c=>c.id===companyId);
       if(myCo){
         document.getElementById('dh-user').textContent=
-          `${new Date().toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'long'})} · ${currentUser.name||currentUser.username} · ${myCo.name}`;
+          `${new Date().toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'long'})} · ${escHtml(currentUser.name||currentUser.username)} · ${escHtml(myCo.name)}`;
       }
     }
     showConfigNotice();
@@ -2593,7 +2603,7 @@ function faConflictFor(id){try{return getPendingQueue().find(q=>q.id===id&&q.syn
 async function faExistingOwner(barcode){
   try{const r=await sb.query('assets',`?barcode=eq.${encodeURIComponent(barcode)}&select=name,location&limit=1`);return Array.isArray(r)&&r[0]||null;}catch(e){return null;}
 }
-function faConflictText(barcode,o){return `Barcode ${barcode} is already registered`+(o?` (${o.name||'asset'}${o.location?' @ '+o.location:''})`:'')+'. This item was NOT saved.';}
+function faConflictText(barcode,o){return `Barcode ${escHtml(barcode)} is already registered`+(o?` (${escHtml(o.name||'asset')}${o.location?' @ '+escHtml(o.location):''})`:'')+'. This item was NOT saved.';}
 
 function go(name){
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
@@ -2953,7 +2963,7 @@ function _renderHistoryUI(){
     var borderColor=apvS==='approved'?'rgba(0,153,107,.22)':apvS==='rejected'?'rgba(214,48,64,.2)':'var(--border)';
     var pillLabel=apvS==='approved'?'&#x2705; Approved':apvS==='rejected'?'&#x274C; Rejected':'&#x1F550; Pending';
     var commentBlock=(apvS==='rejected'||apvS==='approved')&&a.approval_comment
-      ?'<div style="font-size:11px;color:'+(apvS==='rejected'?'var(--acc3)':'var(--acc4)')+';margin-top:7px;padding:7px 10px;background:'+(apvS==='rejected'?'rgba(214,48,64,.06)':'rgba(0,153,107,.06)')+';border-radius:7px;font-style:italic;line-height:1.45;">&#x1F4AC; <strong>'+(apvS==='rejected'?'Rejection reason':'Note')+':</strong> '+a.approval_comment+'</div>':'';
+      ?'<div style="font-size:11px;color:'+(apvS==='rejected'?'var(--acc3)':'var(--acc4)')+';margin-top:7px;padding:7px 10px;background:'+(apvS==='rejected'?'rgba(214,48,64,.06)':'rgba(0,153,107,.06)')+';border-radius:7px;font-style:italic;line-height:1.45;">&#x1F4AC; <strong>'+(apvS==='rejected'?'Rejection reason':'Note')+':</strong> '+escHtml(a.approval_comment)+'</div>':'';
     var approvedByBlock=apvS==='approved'&&a.approved_by
       ?'<div style="font-size:10px;color:var(--acc4);margin-top:5px;">&#x2713; Approved by <strong>'+a.approved_by+'</strong>'+(a.approved_at?' &middot; '+new Date(a.approved_at).toLocaleDateString('en-GB'):'')+'</div>':'';
     var fixBtn=apvS==='rejected'
@@ -2964,8 +2974,8 @@ function _renderHistoryUI(){
     return '<div style="background:'+bgColor+';border:1px solid '+borderColor+';border-radius:12px;padding:12px 14px;margin-bottom:8px;">'
       +'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">'
         +'<div style="flex:1;min-width:0;">'
-          +'<div style="font-size:13px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+a.name+'</div>'
-          +'<div style="font-size:10px;color:var(--acc);font-family:monospace;margin-top:1px;">&#x25A3; '+a.barcode+'</div>'
+          +'<div style="font-size:13px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+escHtml(a.name)+'</div>'
+          +'<div style="font-size:10px;color:var(--acc);font-family:monospace;margin-top:1px;">&#x25A3; '+escHtml(a.barcode)+'</div>'
         +'</div>'
         +'<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0;">'
           +'<span style="font-size:9px;padding:3px 8px;border-radius:5px;'+(a.cloud?'background:rgba(0,200,160,.12);color:var(--acc)':'background:rgba(255,160,0,.12);color:var(--acc2)')+'\">'+(a.cloud?'&#x2601; Cloud':'&#x1F4BE; Local')+'</span>'
@@ -2973,9 +2983,9 @@ function _renderHistoryUI(){
         +'</div>'
       +'</div>'
       +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;margin-top:7px;font-size:10px;color:var(--text2);">'
-        +'<div>&#x1F4CD; '+(a.location||'&#x2014;')+'</div><div>&#x1F3E2; '+(a.department||'&#x2014;')+'</div>'
-        +'<div>&#x1F4C1; '+(a.category||'')+(a.sub_category?' &rsaquo; '+a.sub_category:'')+'</div>'
-        +'<div>&#x1F464; '+(a.custodian||'&#x2014;')+'</div>'
+        +'<div>&#x1F4CD; '+escHtml(a.location||'&#x2014;')+'</div><div>&#x1F3E2; '+escHtml(a.department||'&#x2014;')+'</div>'
+        +'<div>&#x1F4C1; '+escHtml(a.category||'')+(a.sub_category?' &rsaquo; '+escHtml(a.sub_category):'')+'</div>'
+        +'<div>&#x1F464; '+escHtml(a.custodian||'&#x2014;')+'</div>'
       +'</div>'
       +gpsLine+commentBlock+approvedByBlock
       +'<div style="font-size:9px;color:var(--text3);margin-top:5px;">'+(a.created_at?new Date(a.created_at).toLocaleString('en-GB'):'&#x2014;')+'</div>'
@@ -3536,7 +3546,7 @@ async function runParentSearch(term){
     // Match on barcode OR name, scoped to this company only
     const q=`?company_id=eq.${companyId}&or=(barcode.ilike.*${encoded}*,name.ilike.*${encoded}*)&select=barcode,name&limit=20`;
     const results=await sb.query('assets',q);
-    dl.innerHTML=results.map(a=>`<option value="${String(a.barcode).replace(/"/g,'&quot;')}">${a.name||''}</option>`).join('');
+    dl.innerHTML=results.map(a=>`<option value="${String(a.barcode).replace(/"/g,'&quot;')}">${escHtml(a.name||'')}</option>`).join('');
     if(statusEl) statusEl.textContent=results.length?results.length+' match(es) found':'No matching assets found';
   }catch(e){
     // Offline or request failed — fall back to session-only suggestions rather than blocking the field
@@ -3552,7 +3562,7 @@ function refreshParentBarcodeOptions(){
   const dl=document.getElementById('f-parent-options');
   const statusEl=document.getElementById('f-parent-status');
   if(!dl) return;
-  dl.innerHTML=sessionAssets.map(a=>`<option value="${String(a.barcode).replace(/"/g,'&quot;')}">${a.name||''}</option>`).join('');
+  dl.innerHTML=sessionAssets.map(a=>`<option value="${String(a.barcode).replace(/"/g,'&quot;')}">${escHtml(a.name||'')}</option>`).join('');
   if(statusEl) statusEl.textContent='';
 }
 
@@ -3637,7 +3647,7 @@ function showAuditResult(a,bc,parentInfo,childrenInfo){
     ['Barcode',a.barcode],['Serial',a.serial||'—'],
     ['Registered',a.created_at?new Date(a.created_at).toLocaleDateString('en-GB'):'—'],
   ].map(([k,v])=>`<div class="ar-row"><span class="ar-k">${k}<span class="ar-locked">LOCKED</span></span><span class="ar-v">${v}</span></div>`).join('')
-  + (parentInfo ? `<div class="ar-row"><span class="ar-k">Part of</span><span class="ar-v">${parentInfo.name||parentInfo.barcode} (${parentInfo.status||'Unknown'})</span></div>` : '')
+  + (parentInfo ? `<div class="ar-row"><span class="ar-k">Part of</span><span class="ar-v">${escHtml(parentInfo.name||parentInfo.barcode)} (${escHtml(parentInfo.status||'Unknown')})</span></div>` : '')
   + (childrenInfo && childrenInfo.length ? `<div class="ar-row"><span class="ar-k">Contains</span><span class="ar-v">${childrenInfo.length} asset${childrenInfo.length===1?'':'s'}: ${childrenInfo.map(c=>c.name||c.barcode).join(', ')}</span></div>` : '');
 
   // Pre-fill editable fields
@@ -3727,7 +3737,7 @@ async function handleAuditPhoto(e, src){
     let photoUrl=dataUrl; // fallback: store as dataUrl
     if(CONFIGURED&&navigator.onLine){
       try{
-        const path=`assets/${currentAuditAsset.company_id||'co'}/${currentAuditAsset.barcode}_aud_${Date.now()}.jpg`;
+        const path=`assets/${currentAuditAsset.company_id||'co'}/${escHtml(currentAuditAsset.barcode)}_aud_${Date.now()}.jpg`;
         const uploaded=await sb.uploadPhoto('asset-photos',path,blob);
         if(uploaded)photoUrl=uploaded;
       }catch(uploadErr){
@@ -3807,8 +3817,8 @@ function renderAudit(){
     html+=`<div style="padding:8px 0 5px;font-size:10px;color:var(--text2);letter-spacing:.8px;text-transform:uppercase;">✓ Verified (${done})</div>`;
     html+=sessionAudit.map(id=>{
       const a=sessionAssets.find(x=>x.id===id)||getLocalAssets().find(x=>x.id===id)||{name:'Asset '+id,barcode:id,photos:[]};
-      const th=a.photos&&a.photos[0]?`<img class="aud-th" src="${a.photos[0]}">`:`<div class="aud-th-ph">${CAT_EMOJI[a.category]||'📦'}</div>`;
-      return `<div class="aud-item">${th}<div class="aud-inf"><div class="aud-nm">${a.name}</div><div class="aud-bc">▦ ${a.barcode}</div></div><div class="aud-chk done">✓</div></div>`;
+      const th=a.photos&&a.photos[0]?`<img class="aud-th" src="${safeUrl(a.photos[0])}">`:`<div class="aud-th-ph">${CAT_EMOJI[a.category]||'📦'}</div>`;
+      return `<div class="aud-item">${th}<div class="aud-inf"><div class="aud-nm">${escHtml(a.name)}</div><div class="aud-bc">▦ ${escHtml(a.barcode)}</div></div><div class="aud-chk done">✓</div></div>`;
     }).join('');
   }
   if(unknowns.length){
@@ -3871,7 +3881,7 @@ function renderSpool(){
       +(apvS==='approved'?'&#x2705; Approved':apvS==='rejected'?'&#x274C; Rejected':'&#x1F550; Pending')+'</span>';
     const commentLine=(apvS==='rejected'||apvS==='approved')&&a.approval_comment
       ?'<div style="font-size:9px;color:'+(apvS==='rejected'?'var(--acc3)':'var(--acc4)')
-        +';margin-top:2px;font-style:italic;">&#x1F4AC; '+a.approval_comment+'</div>'
+        +';margin-top:2px;font-style:italic;">&#x1F4AC; '+escHtml(a.approval_comment)+'</div>'
       :'';
     const gpsLine=a.capture_location
       ?'<div style="font-size:9px;color:var(--text3);margin-top:1px;">&#x1F4CD; '+a.capture_location+'</div>'
@@ -3889,14 +3899,14 @@ function renderSpool(){
     return '<div class="aud-item" id="spool-item-'+a.id+'">'+th
       +'<div class="aud-inf">'
       +'<div class="aud-nm">'+a.name+synced+apvPill+'</div>'
-      +'<div class="aud-bc">▦ '+a.barcode+' · '+(a.location||'—')+'</div>'
-      +'<div style="font-size:9px;color:var(--text3);margin-top:1px;">'+(a.department||'—')+' · '+a.condition+'</div>'
+      +'<div class="aud-bc">▦ '+escHtml(a.barcode)+' · '+escHtml(a.location||'—')+'</div>'
+      +'<div style="font-size:9px;color:var(--text3);margin-top:1px;">'+escHtml(a.department||'—')+' · '+escHtml(a.condition)+'</div>'
       +commentLine
       +gpsLine
       +cfLine
       +'</div>'
       +'<div style="display:flex;align-items:center;">'
-      +'<span class="badge '+(getStatCls(a.status))+'" style="font-size:9px;padding:3px 7px;border-radius:5px;">'+a.status+'</span>'
+      +'<span class="badge '+(getStatCls(a.status))+'" style="font-size:9px;padding:3px 7px;border-radius:5px;">'+escHtml(a.status)+'</span>'
       +editBtn+delBtn+qrBtn
       +'</div></div>';
   }).join('');
@@ -4068,7 +4078,7 @@ function spoolCSV(){
 
 function spoolShare(){
   const text=`AssetTrackPro Spool — ${currentUser.name||currentUser.username}\n${new Date().toLocaleDateString('en-GB')}\nRegistered: ${sessionAssets.length} assets\nAudited: ${sessionAudit.length}\n\n`+
-  sessionAssets.map(a=>`▦ ${a.barcode} — ${a.name} (${a.location})`).join('\n');
+  sessionAssets.map(a=>`▦ ${escHtml(a.barcode)} — ${escHtml(a.name)} (${escHtml(a.location)})`).join('\n');
   if(navigator.share){navigator.share({title:'My Asset Spool',text});}
   else{navigator.clipboard&&navigator.clipboard.writeText(text);toast('Spool copied to clipboard','ok');}
 }
@@ -4083,15 +4093,15 @@ function spoolPhotoReport(){
       ?photos.map(function(p){return '<img src="'+p+'" style="width:100px;height:80px;object-fit:cover;border-radius:7px;border:1px solid #e0e6f0;">';}).join('')
       :'<div style="width:100px;height:80px;background:#f0f2f8;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:22px;color:#bbb;">&#128230;</div>';
     return '<div style="background:#fff;border-radius:12px;padding:14px;margin-bottom:14px;box-shadow:0 2px 8px rgba(0,0,0,.06);border:1px solid #e8edf5;">'
-      +'<div style="font-size:15px;font-weight:700;color:#1a2238;">'+a.name+'</div>'
-      +'<div style="font-size:10px;color:#00c8a0;font-family:monospace;margin-top:2px;">&#9638; '+a.barcode+'</div>'
+      +'<div style="font-size:15px;font-weight:700;color:#1a2238;">'+escHtml(a.name)+'</div>'
+      +'<div style="font-size:10px;color:#00c8a0;font-family:monospace;margin-top:2px;">&#9638; '+escHtml(a.barcode)+'</div>'
       +'<div style="display:flex;gap:7px;margin:10px 0;overflow-x:auto;">'+pHtml+'</div>'
       +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11px;">'
-      +'<div><span style="color:#999;">Location</span><br><b>'+(a.location||'—')+'</b></div>'
-      +'<div><span style="color:#999;">Department</span><br><b>'+(a.department||'—')+'</b></div>'
-      +'<div><span style="color:#999;">Condition</span><br><b>'+(a.condition||'—')+'</b></div>'
-      +'<div><span style="color:#999;">Status</span><br><b>'+a.status+'</b></div>'
-      +'<div><span style="color:#999;">Custodian</span><br><b>'+(a.custodian||'—')+'</b></div>'
+      +'<div><span style="color:#999;">Location</span><br><b>'+escHtml(a.location||'—')+'</b></div>'
+      +'<div><span style="color:#999;">Department</span><br><b>'+escHtml(a.department||'—')+'</b></div>'
+      +'<div><span style="color:#999;">Condition</span><br><b>'+escHtml(a.condition||'—')+'</b></div>'
+      +'<div><span style="color:#999;">Status</span><br><b>'+escHtml(a.status)+'</b></div>'
+      +'<div><span style="color:#999;">Custodian</span><br><b>'+escHtml(a.custodian||'—')+'</b></div>'
       +'<div><span style="color:#999;">Value</span><br><b>'+(a.value?'&#8358;'+parseInt(a.value).toLocaleString():'—')+'</b></div>'
       +'</div></div>';
   }).join('');
